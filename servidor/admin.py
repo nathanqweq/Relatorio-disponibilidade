@@ -79,7 +79,8 @@ ENV_CAMPOS = {
     "TOPDESK_APP_PASSWORD": {"rotulo": "Senha de aplicação do TOPdesk", "segredo": True},
     "TOPDESK_VERIFY_TLS": {"rotulo": "Verificar certificado do TOPdesk", "ajuda": "1 = sim, 0 = não", "bool": True},
     "CHAMADO_REGEX": {"rotulo": "Regex do número do chamado", "ajuda": "Opcional. O 1º grupo é o número.", "regex": True},
-    "API_TOKEN": {"rotulo": "Token da API (porta 8099)", "ajuda": "Opcional. Se definir, configure o Grafana com o mesmo token.",
+    "API_TOKEN": {"rotulo": "Token da API (porta 8099)", "ajuda": "Opcional para leitura: se definir, configure o Grafana com o mesmo token. "
+                                                                    "Obrigatório para a IA enviar resumos de chamados (POST).",
                   "segredo": True},
     "GRAFANA_URL": {"rotulo": "URL do Grafana", "ajuda": "Vira atalho no painel.", "url": True},
 }

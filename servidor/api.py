@@ -7,6 +7,9 @@ Pensada para o Grafana (datasource Infinity) e para baixar os PDFs.
     GET /disponibilidade?relatorio=tid-usinas&mes=2026-10[&grupo=GERACAO][&prefixo=GA,NE][&por=grupo][&formato=powerplant|apos_on&cliente=ENGIE]
     GET /resumo?mes=2026-10&relatorios=tid-usinas,tid-aplicacoes[&unidade_grupo=tid-aplicacoes]
     GET /incidentes?relatorio=tid-usinas&mes=2026-10[&item=UHCC][&grupo=OI][&ordem=desc]
+    GET /chamados?mes=2026-10[&relatorio=tid-usinas,links][&sem_resumo=1]   (números sem repetir + resumo atual)
+    GET /chamados/<numero>                            (TOPdesk, ações dos analistas, quedas e resumo: para a IA resumir)
+    POST /chamados/<numero>/resumo  {"resumo": "...", "autor": "ia"}   (exige API_TOKEN; guarda histórico)
     GET /relatorios                                   (relatórios PDF definidos em relatorios.json)
     GET /relatorio.pdf?relatorio=tid[&mes=2026-10][&recalcular=1]
     GET /relatorio.pdf?relatorio=tid&de=2026-10-26&ate=2026-10-30      (período livre, dias inteiros)
@@ -25,7 +28,7 @@ import sys
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import disp  # noqa: E402
@@ -167,13 +170,97 @@ def incidentes(conn, q):
     return out
 
 
+def data_hora(t):
+    return datetime.fromtimestamp(t, disp.TZ).strftime("%d/%m/%Y %H:%M:%S") if t else None
+
+
+def ultimo_resumo(conn, numero):
+    r = conn.execute("SELECT texto, autor, criado_em FROM chamado_resumos WHERE chamado=? ORDER BY id DESC LIMIT 1",
+                     (numero,)).fetchone()
+    return {"TEXTO": r["texto"], "AUTOR": r["autor"], "EM": data_hora(r["criado_em"])} if r else None
+
+
+def chamados(conn, q):
+    """Chamados (sem repetir) ligados às quedas que tocam o período, com o resumo mais recente.
+    relatorio=a,b filtra; sem_resumo=1 traz só os que ainda não têm resumo."""
+    m_ini, m_fim = disp.limites_mes(q.get("mes") or mes_padrao())
+    sql = ("SELECT i.chamado, o.relatorio, o.item FROM incidentes i JOIN objetos o ON o.id = i.objeto_id "
+           "WHERE i.chamado IS NOT NULL AND i.chamado <> '' AND i.inicio < ? AND coalesce(i.fim, ?) > ?")
+    args = [m_fim, int(time.time()), m_ini]
+    rels = [r for r in (q.get("relatorio") or "").split(",") if r.strip()]
+    if rels:
+        sql += f" AND o.relatorio IN ({','.join('?' * len(rels))})"
+        args += [r.strip() for r in rels]
+    juntos = {}
+    for r in conn.execute(sql, args):
+        j = juntos.setdefault(r["chamado"], {"relatorios": set(), "itens": set(), "quedas": 0})
+        j["relatorios"].add(r["relatorio"])
+        j["itens"].add(r["item"])
+        j["quedas"] += 1
+    out = []
+    for numero, j in juntos.items():
+        c = conn.execute("SELECT titulo, status, encerrado, aberto_em, encerrado_em FROM chamados WHERE numero=?",
+                         (numero,)).fetchone()
+        res = ultimo_resumo(conn, numero)
+        if q.get("sem_resumo") == "1" and res:
+            continue
+        out.append({"CHAMADO": numero, "TITULO": c and c["titulo"], "STATUS": c and c["status"],
+                    "ENCERRADO": bool(c and c["encerrado"]), "ABERTO_EM": data_hora(c and c["aberto_em"]),
+                    "ENCERRADO_EM": data_hora(c and c["encerrado_em"]), "RELATORIOS": sorted(j["relatorios"]),
+                    "ITENS": sorted(j["itens"]), "QUEDAS": j["quedas"], "RESUMO": res})
+    out.sort(key=lambda r: r["CHAMADO"])
+    return out
+
+
+def chamado(conn, numero):
+    """Tudo o que a IA precisa para resumir: dados do TOPdesk, ações dos analistas, quedas ligadas e resumos."""
+    quedas = conn.execute(
+        "SELECT i.id, o.relatorio, o.item, o.grupo, i.inicio, i.fim, i.problema, i.chamado_externo, i.causa "
+        "FROM incidentes i JOIN objetos o ON o.id = i.objeto_id WHERE i.chamado=? ORDER BY i.inicio", (numero,)).fetchall()
+    c = conn.execute("SELECT * FROM chamados WHERE numero=?", (numero,)).fetchone()
+    if not quedas and not c:
+        return None
+    return {"CHAMADO": numero, "TITULO": c and c["titulo"], "STATUS": c and c["status"],
+            "ENCERRADO": bool(c and c["encerrado"]), "ABERTO_EM": data_hora(c and c["aberto_em"]),
+            "ENCERRADO_EM": data_hora(c and c["encerrado_em"]),
+            "ACOES": [{"EM": data_hora(a["clock"]), "AUTOR": a["autor"], "ANALISTA": bool(a["analista"]),
+                       "TEXTO": a["texto"]}
+                      for a in conn.execute("SELECT * FROM chamado_acoes WHERE chamado=? ORDER BY clock", (numero,))],
+            "QUEDAS": [{"ID": r["id"], "RELATORIO": r["relatorio"], "ITEM": r["item"], "GRUPO": r["grupo"],
+                        "INICIO": data_hora(r["inicio"]), "FIM": data_hora(r["fim"]), "PROBLEMA": r["problema"],
+                        "CHAMADO_EXTERNO": r["chamado_externo"], "CAUSA": r["causa"],
+                        "EXPURGO": disp.situacao_expurgo(conn, r["id"])[0]} for r in quedas],
+            "RESUMO": ultimo_resumo(conn, numero),
+            "RESUMOS_ANTERIORES": conn.execute("SELECT count(*) FROM chamado_resumos WHERE chamado=?",
+                                               (numero,)).fetchone()[0]}
+
+
+MAX_RESUMO = 20000
+
+
+def gravar_resumo(conn, numero, corpo):
+    texto = (corpo.get("resumo") or "").strip() if isinstance(corpo, dict) else ""
+    if not texto:
+        raise ValueError('envie {"resumo": "..."}')
+    if len(texto) > MAX_RESUMO:
+        raise ValueError(f"resumo com mais de {MAX_RESUMO} caracteres")
+    if not chamado(conn, numero):
+        return None
+    autor = str(corpo.get("autor") or "ia")[:100]
+    cur = conn.execute("INSERT INTO chamado_resumos (chamado, texto, autor) VALUES (?,?,?)", (numero, texto, autor))
+    conn.commit()
+    return {"ok": True, "ID": cur.lastrowid, "CHAMADO": numero, "RESUMO": ultimo_resumo(conn, numero)}
+
+
 def relatorios_definidos(conn, q):
     import relatorio
     return [{"ID": k, "TITULO": v["titulo"], "CLIENTE": v.get("cliente")} for k, v in relatorio.definicoes().items()]
 
 
 ROTAS = {"/disponibilidade": disponibilidade, "/resumo": resumo, "/incidentes": incidentes,
-         "/relatorios": relatorios_definidos}
+         "/chamados": chamados, "/relatorios": relatorios_definidos}
+ROTA_CHAMADO = re.compile(r"/chamados/([^/]+)")
+ROTA_RESUMO = re.compile(r"/chamados/([^/]+)/resumo")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -228,6 +315,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.responder(400, {"erro": f"parâmetro/relatório inválido: {e.args[0]}"})
             except Exception as e:  # noqa: BLE001
                 return self.responder(500, {"erro": str(e)})
+        m = ROTA_CHAMADO.fullmatch(u.path)
+        if m:
+            conn = disp.conectar()
+            try:
+                d = chamado(conn, unquote(m.group(1)))
+            finally:
+                conn.close()
+            return self.responder(200, d) if d else self.responder(404, {"erro": "chamado não encontrado"})
         rota = ROTAS.get(u.path)
         if not rota:
             return self.responder(404, {"erro": "rota inexistente", "rotas": sorted(ROTAS) + ["/relatorio.pdf"]})
@@ -247,6 +342,35 @@ class Handler(BaseHTTPRequestHandler):
             self.responder(400, {"erro": f"parâmetro obrigatório: {e.args[0]}"})
         except Exception as e:  # noqa: BLE001
             self.responder(500, {"erro": str(e)})
+
+    def do_POST(self):
+        """Única escrita da API: o resumo do chamado. Exige API_TOKEN configurado (sem token, escrita fica desligada)."""
+        u = urlparse(self.path)
+        m = ROTA_RESUMO.fullmatch(u.path)
+        if not m:
+            return self.responder(404, {"erro": "rota inexistente", "rotas": ["/chamados/<numero>/resumo"]})
+        if not TOKEN:
+            return self.responder(403, {"erro": "defina API_TOKEN no servidor para liberar o envio de resumos"})
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return self.responder(401, {"erro": "não autorizado"})
+        try:
+            tamanho = int(self.headers.get("Content-Length") or 0)
+            if tamanho > MAX_RESUMO * 4 + 1024:
+                return self.responder(413, {"erro": "corpo grande demais"})
+            corpo = json.loads(self.rfile.read(tamanho) or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            return self.responder(400, {"erro": "corpo deve ser JSON"})
+        try:
+            conn = disp.conectar()
+            try:
+                r = gravar_resumo(conn, unquote(m.group(1)), corpo)
+            finally:
+                conn.close()
+        except ValueError as e:
+            return self.responder(400, {"erro": str(e)})
+        except Exception as e:  # noqa: BLE001
+            return self.responder(500, {"erro": str(e)})
+        return self.responder(201, r) if r else self.responder(404, {"erro": "chamado não encontrado"})
 
     def log_message(self, fmt, *args):
         sys.stderr.write(f"{self.address_string()} {fmt % args}\n")

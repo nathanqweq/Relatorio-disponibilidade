@@ -180,3 +180,13 @@ CREATE TABLE IF NOT EXISTS chamado_acoes (
     texto      TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_chamado_acoes ON chamado_acoes (chamado, clock);
+
+-- Resumos dos chamados escritos por IA (POST /chamados/<numero>/resumo). Guarda o histórico; vale o mais recente.
+CREATE TABLE IF NOT EXISTS chamado_resumos (
+    id         INTEGER PRIMARY KEY,
+    chamado    TEXT NOT NULL,
+    texto      TEXT NOT NULL,
+    autor      TEXT,
+    criado_em  INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_chamado_resumos ON chamado_resumos (chamado, id);

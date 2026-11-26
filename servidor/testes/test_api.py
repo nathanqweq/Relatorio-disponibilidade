@@ -1,0 +1,95 @@
+"""Testes das rotas de chamados da API.  Rodar: python3 -m pytest -q testes/test_api.py"""
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+import api
+import disp
+
+MES = "2026-07"
+INI, _ = disp.limites_mes(MES)
+H = 3600
+
+
+@pytest.fixture
+def banco(tmp_path, monkeypatch):
+    caminho = str(tmp_path / "t.db")
+    monkeypatch.setenv("DISP_DB", caminho)
+    c = disp.conectar(caminho)
+    c.execute("INSERT INTO objetos (id, relatorio, item, grupo, nome, ativo_desde) VALUES "
+              "(1,'links','UHSA_OI','OI','UHSA_OI',0),(2,'tid-usinas','UHCC','GERACAO','UHCC',0)")
+    c.execute("INSERT INTO incidentes (objeto_id, zabbix_eventid, inicio, fim, chamado) VALUES "
+              "(1,'e1',?,?,'I2607-1'),(1,'e2',?,?,'I2607-1'),(2,'e3',?,?,'I 2607 2'),(2,'e4',?,?,NULL),"
+              "(2,'e5',?,?,'I2606-9')",
+              (INI + H, INI + 2 * H, INI + 5 * H, INI + 6 * H, INI + 8 * H, INI + 9 * H, INI + 10 * H, INI + 11 * H,
+               INI - 30 * 86400, INI - 30 * 86400 + H))
+    c.execute("INSERT INTO chamados (numero, titulo, status, encerrado) VALUES ('I2607-1','LINK DOWN','Fechado',1)")
+    c.execute("INSERT INTO chamado_acoes (id, chamado, clock, autor, texto) VALUES ('a1','I2607-1',?,'Ana','Acionada operadora')",
+              (INI + H,))
+    c.commit()
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def servidor(banco, monkeypatch):
+    monkeypatch.setattr(api, "TOKEN", "segredo")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), api.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def pedir(url, corpo=None, token="segredo"):
+    req = urllib.request.Request(url, data=None if corpo is None else json.dumps(corpo).encode(),
+                                 method="GET" if corpo is None else "POST")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_lista_chamados_do_periodo_sem_repetir(banco):
+    out = api.chamados(banco, {"mes": MES})
+    assert [r["CHAMADO"] for r in out] == ["I 2607 2", "I2607-1"]          # sem o nulo e sem o do mês anterior
+    um = {r["CHAMADO"]: r for r in out}["I2607-1"]
+    assert (um["TITULO"], um["QUEDAS"], um["ITENS"], um["RELATORIOS"], um["RESUMO"]) == \
+           ("LINK DOWN", 2, ["UHSA_OI"], ["links"], None)
+    assert [r["CHAMADO"] for r in api.chamados(banco, {"mes": MES, "relatorio": "tid-usinas"})] == ["I 2607 2"]
+
+
+def test_resumo_grava_historico_e_filtra_pendentes(banco):
+    assert api.gravar_resumo(banco, "I2607-1", {"resumo": "primeiro"})["ok"]
+    api.gravar_resumo(banco, "I2607-1", {"resumo": "  segundo  ", "autor": "agente"})
+    d = api.chamado(banco, "I2607-1")
+    assert (d["RESUMO"]["TEXTO"], d["RESUMO"]["AUTOR"], d["RESUMOS_ANTERIORES"]) == ("segundo", "agente", 2)
+    assert d["ACOES"][0]["TEXTO"] == "Acionada operadora" and len(d["QUEDAS"]) == 2
+    assert [r["CHAMADO"] for r in api.chamados(banco, {"mes": MES, "sem_resumo": "1"})] == ["I 2607 2"]
+    assert api.gravar_resumo(banco, "NAO-EXISTE", {"resumo": "x"}) is None
+    with pytest.raises(ValueError):
+        api.gravar_resumo(banco, "I2607-1", {"resumo": "   "})
+
+
+def test_http_chamados_e_post_resumo(servidor):
+    s, lista = pedir(f"{servidor}/chamados?mes={MES}")
+    assert s == 200 and len(lista) == 2
+    s, r = pedir(f"{servidor}/chamados/I%202607%202/resumo", {"resumo": "Queda da UHCC, normalizada em 1 h."})
+    assert s == 201 and r["CHAMADO"] == "I 2607 2"
+    s, d = pedir(f"{servidor}/chamados/I%202607%202")
+    assert s == 200 and d["RESUMO"]["TEXTO"] == "Queda da UHCC, normalizada em 1 h."
+    assert pedir(f"{servidor}/chamados/NADA")[0] == 404
+    assert pedir(f"{servidor}/chamados/NADA/resumo", {"resumo": "x"})[0] == 404
+    assert pedir(f"{servidor}/chamados/I2607-1/resumo", {"x": 1})[0] == 400
+    assert pedir(f"{servidor}/chamados/I2607-1/resumo", {"resumo": "x"}, token="errado")[0] == 401
+
+
+def test_post_desligado_sem_token(servidor, monkeypatch):
+    monkeypatch.setattr(api, "TOKEN", None)
+    assert pedir(f"{servidor}/chamados/I2607-1/resumo", {"resumo": "x"}, token=None)[0] == 403

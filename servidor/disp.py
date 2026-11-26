@@ -676,6 +676,8 @@ def limpar(conn, meses, agora=None, incluir_fechamentos=False):
     n["auditoria"] = conn.execute("DELETE FROM auditoria WHERE em < ?", (corte,)).rowcount
     n["chamado_acoes"] = conn.execute("DELETE FROM chamado_acoes WHERE chamado NOT IN "
                                       "(SELECT chamado FROM incidentes WHERE chamado IS NOT NULL)").rowcount
+    n["chamado_resumos"] = conn.execute("DELETE FROM chamado_resumos WHERE chamado NOT IN "
+                                        "(SELECT chamado FROM incidentes WHERE chamado IS NOT NULL)").rowcount
     n["chamados"] = conn.execute("DELETE FROM chamados WHERE numero NOT IN "
                                  "(SELECT chamado FROM incidentes WHERE chamado IS NOT NULL)").rowcount
     if incluir_fechamentos:
@@ -725,6 +727,7 @@ def remover_item(conn, objeto_id, por, incluir_fechados=False):
         for n in chamados:                  # chamado que era só deste item não tem mais função
             if not conn.execute("SELECT 1 FROM incidentes WHERE chamado=? LIMIT 1", (n,)).fetchone():
                 conn.execute("DELETE FROM chamado_acoes WHERE chamado=?", (n,))
+                conn.execute("DELETE FROM chamado_resumos WHERE chamado=?", (n,))
                 conn.execute("DELETE FROM chamados WHERE numero=?", (n,))
         conn.execute("INSERT INTO auditoria (tabela, registro, acao, antes, depois) VALUES ('objetos',?,'delete',?,?)",
                      (objeto_id, json.dumps(c, ensure_ascii=False), json.dumps({"por": por}, ensure_ascii=False)))
