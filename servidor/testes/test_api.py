@@ -93,3 +93,41 @@ def test_http_chamados_e_post_resumo(servidor):
 def test_post_desligado_sem_token(servidor, monkeypatch):
     monkeypatch.setattr(api, "TOKEN", None)
     assert pedir(f"{servidor}/chamados/I2607-1/resumo", {"resumo": "x"}, token=None)[0] == 403
+
+
+def test_atividades_texto_pronto(banco):
+    banco.execute("INSERT INTO chamado_acoes (id, chamado, clock, autor, analista, texto) VALUES "
+                  "('a0','I2607-1',?,'Cliente',0,'Link caiu?'),('a2','I2607-1',?,'Ana',1,'   ')", (INI, INI + 2 * H))
+    d = api.atividades(banco, "I2607-1")
+    assert (d["TITULO"], d["TOTAL"]) == ("LINK DOWN", 2)                      # a vazia fica de fora
+    assert d["TEXTO"].index("Link caiu?") < d["TEXTO"].index("Acionada operadora")
+    assert "Cliente (solicitante/sistema):" in d["TEXTO"] and "Ana (analista):" in d["TEXTO"]
+    assert api.atividades(banco, "I2607-1", so_analista=True)["TOTAL"] == 1
+    assert api.atividades(banco, "I 2607 2") == {"CHAMADO": "I 2607 2", "TITULO": None, "TOTAL": 0, "TEXTO": ""}
+    assert api.atividades(banco, "NADA") is None
+
+
+def test_http_atividades(servidor):
+    s, d = pedir(f"{servidor}/chamados/I2607-1/atividades")
+    assert s == 200 and d["TOTAL"] == 1
+    req = urllib.request.Request(f"{servidor}/chamados/I2607-1/atividades?formato=texto",
+                                 headers={"Authorization": "Bearer segredo"})
+    with urllib.request.urlopen(req) as r:
+        assert r.headers["Content-Type"].startswith("text/plain")
+        assert r.read().decode().startswith("Chamado I2607-1 - LINK DOWN\n\n[")
+    assert pedir(f"{servidor}/chamados/NADA/atividades")[0] == 404
+    assert pedir(f"{servidor}/chamados/I2607-1/atividades", token="errado")[0] == 401
+
+
+def test_todas_atividades_de_uma_vez(banco, servidor):
+    out = api.chamados(banco, {"mes": MES, "atividades": "1"})
+    um = {r["CHAMADO"]: r for r in out}
+    assert (um["I2607-1"]["TOTAL_ATIVIDADES"], um["I 2607 2"]["TOTAL_ATIVIDADES"]) == (1, 0)
+    assert "Acionada operadora" in um["I2607-1"]["ATIVIDADES"]
+    assert "ATIVIDADES" not in api.chamados(banco, {"mes": MES})[0]
+    req = urllib.request.Request(f"{servidor}/chamados?mes={MES}&atividades=1&formato=texto",
+                                 headers={"Authorization": "Bearer segredo"})
+    with urllib.request.urlopen(req) as r:
+        texto = r.read().decode()
+    assert texto.startswith("Chamado I 2607 2\n\n(sem atividades registradas)")
+    assert "=" * 60 in texto and "Chamado I2607-1 - LINK DOWN" in texto

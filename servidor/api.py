@@ -8,7 +8,9 @@ Pensada para o Grafana (datasource Infinity) e para baixar os PDFs.
     GET /resumo?mes=2026-10&relatorios=tid-usinas,tid-aplicacoes[&unidade_grupo=tid-aplicacoes]
     GET /incidentes?relatorio=tid-usinas&mes=2026-10[&item=UHCC][&grupo=OI][&ordem=desc]
     GET /chamados?mes=2026-10[&relatorio=tid-usinas,links][&sem_resumo=1]   (números sem repetir + resumo atual)
+        [&atividades=1[&analista=1][&formato=texto]]  (todos de uma vez, já com as ações prontas para resumir)
     GET /chamados/<numero>                            (TOPdesk, ações dos analistas, quedas e resumo: para a IA resumir)
+    GET /chamados/<numero>/atividades[?analista=1][&formato=texto]   (só as ações, num texto pronto para resumir)
     POST /chamados/<numero>/resumo  {"resumo": "...", "autor": "ia"}   (exige API_TOKEN; guarda histórico)
     GET /relatorios                                   (relatórios PDF definidos em relatorios.json)
     GET /relatorio.pdf?relatorio=tid[&mes=2026-10][&recalcular=1]
@@ -209,7 +211,16 @@ def chamados(conn, q):
                     "ENCERRADO_EM": data_hora(c and c["encerrado_em"]), "RELATORIOS": sorted(j["relatorios"]),
                     "ITENS": sorted(j["itens"]), "QUEDAS": j["quedas"], "RESUMO": res})
     out.sort(key=lambda r: r["CHAMADO"])
+    if q.get("atividades") == "1":          # todos os chamados já com as ações prontas para resumir
+        for r in out:
+            a = atividades(conn, r["CHAMADO"], so_analista=q.get("analista") == "1")
+            r["TOTAL_ATIVIDADES"], r["ATIVIDADES"] = a["TOTAL"], a["TEXTO"]
     return out
+
+
+def texto_atividades(d, chave="TEXTO"):
+    return (f"Chamado {d['CHAMADO']}" + (f" - {d['TITULO']}" if d["TITULO"] else "") + "\n\n"
+            + (d[chave] or "(sem atividades registradas)") + "\n")
 
 
 def chamado(conn, numero):
@@ -233,6 +244,20 @@ def chamado(conn, numero):
             "RESUMO": ultimo_resumo(conn, numero),
             "RESUMOS_ANTERIORES": conn.execute("SELECT count(*) FROM chamado_resumos WHERE chamado=?",
                                                (numero,)).fetchone()[0]}
+
+
+def atividades(conn, numero, so_analista=False):
+    """Só as ações do chamado, em ordem, num texto pronto para a IA resumir. None se o chamado não existe."""
+    c = conn.execute("SELECT titulo FROM chamados WHERE numero=?", (numero,)).fetchone()
+    if not c and not conn.execute("SELECT 1 FROM incidentes WHERE chamado=? LIMIT 1", (numero,)).fetchone():
+        return None
+    sql = "SELECT clock, autor, analista, texto FROM chamado_acoes WHERE chamado=? AND trim(coalesce(texto,'')) <> ''"
+    if so_analista:
+        sql += " AND analista=1"
+    blocos = [f"[{data_hora(a['clock']) or 'sem data'}] {a['autor'] or '-'} "
+              f"({'analista' if a['analista'] else 'solicitante/sistema'}):\n{a['texto'].strip()}"
+              for a in conn.execute(sql + " ORDER BY clock, id", (numero,))]
+    return {"CHAMADO": numero, "TITULO": c and c["titulo"], "TOTAL": len(blocos), "TEXTO": "\n\n".join(blocos)}
 
 
 MAX_RESUMO = 20000
@@ -260,6 +285,7 @@ def relatorios_definidos(conn, q):
 ROTAS = {"/disponibilidade": disponibilidade, "/resumo": resumo, "/incidentes": incidentes,
          "/chamados": chamados, "/relatorios": relatorios_definidos}
 ROTA_CHAMADO = re.compile(r"/chamados/([^/]+)")
+ROTA_ATIVIDADES = re.compile(r"/chamados/([^/]+)/atividades")
 ROTA_RESUMO = re.compile(r"/chamados/([^/]+)/resumo")
 
 
@@ -268,6 +294,14 @@ class Handler(BaseHTTPRequestHandler):
         b = json.dumps(corpo, ensure_ascii=False).encode()
         self.send_response(codigo)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def responder_texto(self, texto):
+        b = texto.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -315,6 +349,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.responder(400, {"erro": f"parâmetro/relatório inválido: {e.args[0]}"})
             except Exception as e:  # noqa: BLE001
                 return self.responder(500, {"erro": str(e)})
+        m = ROTA_ATIVIDADES.fullmatch(u.path)
+        if m:
+            conn = disp.conectar()
+            try:
+                d = atividades(conn, unquote(m.group(1)), so_analista=q.get("analista") == "1")
+            finally:
+                conn.close()
+            if not d:
+                return self.responder(404, {"erro": "chamado não encontrado"})
+            if q.get("formato") == "texto":
+                return self.responder_texto(texto_atividades(d))
+            return self.responder(200, d)
         m = ROTA_CHAMADO.fullmatch(u.path)
         if m:
             conn = disp.conectar()
@@ -335,7 +381,12 @@ class Handler(BaseHTTPRequestHandler):
                 q["mes"] = f"{q['de']}..{q['ate']}"
             conn = disp.conectar()
             try:
-                self.responder(200, rota(conn, q))
+                d = rota(conn, q)
+                if u.path == "/chamados" and q.get("atividades") == "1" and q.get("formato") == "texto":
+                    sep = "\n" + "=" * 60 + "\n\n"
+                    return self.responder_texto(sep.join(texto_atividades(r, "ATIVIDADES") for r in d)
+                                                or "(nenhum chamado no período)\n")
+                self.responder(200, d)
             finally:
                 conn.close()
         except KeyError as e:
