@@ -131,3 +131,30 @@ def test_todas_atividades_de_uma_vez(banco, servidor):
         texto = r.read().decode()
     assert texto.startswith("Chamado I 2607 2\n\n(sem atividades registradas)")
     assert "=" * 60 in texto and "Chamado I2607-1 - LINK DOWN" in texto
+
+
+def test_resumos_em_massa(banco):
+    r = api.gravar_resumos(banco, {"autor": "agente", "resumos": [
+        {"chamado": "I2607-1", "resumo": "um"},
+        {"chamado": "I 2607 2", "resumo": "dois", "autor": "outro"},
+        {"chamado": "NADA", "resumo": "x"},
+        {"chamado": "I2607-1", "resumo": "  "},
+        {"resumo": "sem número"}]})
+    assert not r["ok"] and [g["CHAMADO"] for g in r["GRAVADOS"]] == ["I2607-1", "I 2607 2"]
+    assert [(e["POSICAO"], e["CHAMADO"]) for e in r["ERROS"]] == [(2, "NADA"), (3, "I2607-1"), (4, None)]
+    assert api.ultimo_resumo(banco, "I2607-1")["AUTOR"] == "agente"
+    assert api.ultimo_resumo(banco, "I 2607 2")["AUTOR"] == "outro"
+    assert api.gravar_resumos(banco, [{"chamado": "I2607-1", "resumo": "lista direto"}])["ok"]
+    with pytest.raises(ValueError):
+        api.gravar_resumos(banco, {"resumos": []})
+
+
+def test_http_resumos_em_massa(servidor):
+    s, r = pedir(f"{servidor}/chamados/resumos", {"resumos": [{"chamado": "I2607-1", "resumo": "ok"},
+                                                              {"chamado": "NADA", "resumo": "x"}]})
+    assert s == 200 and len(r["GRAVADOS"]) == 1 and r["ERROS"][0]["CHAMADO"] == "NADA"
+    s, lista = pedir(f"{servidor}/chamados?mes={MES}&sem_resumo=1")
+    assert [c["CHAMADO"] for c in lista] == ["I 2607 2"]
+    assert pedir(f"{servidor}/chamados/resumos", {"x": 1})[0] == 400
+    assert pedir(f"{servidor}/chamados/resumos", {"resumos": [{"chamado": "I2607-1", "resumo": "x"}]},
+                 token="errado")[0] == 401

@@ -12,6 +12,7 @@ Pensada para o Grafana (datasource Infinity) e para baixar os PDFs.
     GET /chamados/<numero>                            (TOPdesk, ações dos analistas, quedas e resumo: para a IA resumir)
     GET /chamados/<numero>/atividades[?analista=1][&formato=texto]   (só as ações, num texto pronto para resumir)
     POST /chamados/<numero>/resumo  {"resumo": "...", "autor": "ia"}   (exige API_TOKEN; guarda histórico)
+    POST /chamados/resumos  {"autor": "ia", "resumos": [{"chamado": "...", "resumo": "..."}, ...]}   (em massa, até 500)
     GET /relatorios                                   (relatórios PDF definidos em relatorios.json)
     GET /relatorio.pdf?relatorio=tid[&mes=2026-10][&recalcular=1]
     GET /relatorio.pdf?relatorio=tid&de=2026-10-26&ate=2026-10-30      (período livre, dias inteiros)
@@ -263,18 +264,58 @@ def atividades(conn, numero, so_analista=False):
 MAX_RESUMO = 20000
 
 
-def gravar_resumo(conn, numero, corpo):
-    texto = (corpo.get("resumo") or "").strip() if isinstance(corpo, dict) else ""
+def gravar_resumo(conn, numero, corpo, commit=True):
+    texto = corpo.get("resumo") if isinstance(corpo, dict) else None
+    texto = texto.strip() if isinstance(texto, str) else ""
     if not texto:
         raise ValueError('envie {"resumo": "..."}')
     if len(texto) > MAX_RESUMO:
         raise ValueError(f"resumo com mais de {MAX_RESUMO} caracteres")
-    if not chamado(conn, numero):
+    existe = conn.execute("SELECT 1 FROM chamados WHERE numero=? UNION ALL "
+                          "SELECT 1 FROM incidentes WHERE chamado=? LIMIT 1", (numero, numero)).fetchone()
+    if not existe:
         return None
     autor = str(corpo.get("autor") or "ia")[:100]
     cur = conn.execute("INSERT INTO chamado_resumos (chamado, texto, autor) VALUES (?,?,?)", (numero, texto, autor))
-    conn.commit()
+    if commit:
+        conn.commit()
     return {"ok": True, "ID": cur.lastrowid, "CHAMADO": numero, "RESUMO": ultimo_resumo(conn, numero)}
+
+
+MAX_LOTE = 500
+
+
+def gravar_resumos(conn, corpo):
+    """Vários de uma vez: {"autor": "ia", "resumos": [{"chamado": "...", "resumo": "...", "autor"?: "..."}]}
+    (ou a lista direto). Cada item vale por si: os bons são gravados e os ruins voltam em ERROS."""
+    lista = corpo.get("resumos") if isinstance(corpo, dict) else corpo
+    if not isinstance(lista, list) or not lista:
+        raise ValueError('envie {"resumos": [{"chamado": "...", "resumo": "..."}]}')
+    if len(lista) > MAX_LOTE:
+        raise ValueError(f"no máximo {MAX_LOTE} resumos de cada vez")
+    padrao = corpo.get("autor") if isinstance(corpo, dict) else None
+    gravados, erros = [], []
+    try:
+        for pos, item in enumerate(lista):
+            numero = str(item.get("chamado") or "").strip() if isinstance(item, dict) else ""
+            if not numero:
+                erros.append({"POSICAO": pos, "CHAMADO": None, "ERRO": "faltou o campo chamado"})
+                continue
+            try:
+                r = gravar_resumo(conn, numero, {"resumo": item.get("resumo"),
+                                                 "autor": item.get("autor") or padrao}, commit=False)
+            except ValueError as e:
+                erros.append({"POSICAO": pos, "CHAMADO": numero, "ERRO": str(e)})
+                continue
+            if r:
+                gravados.append({"CHAMADO": numero, "ID": r["ID"]})
+            else:
+                erros.append({"POSICAO": pos, "CHAMADO": numero, "ERRO": "chamado não encontrado"})
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"ok": not erros, "GRAVADOS": gravados, "ERROS": erros}
 
 
 def relatorios_definidos(conn, q):
@@ -398,15 +439,18 @@ class Handler(BaseHTTPRequestHandler):
         """Única escrita da API: o resumo do chamado. Exige API_TOKEN configurado (sem token, escrita fica desligada)."""
         u = urlparse(self.path)
         m = ROTA_RESUMO.fullmatch(u.path)
-        if not m:
-            return self.responder(404, {"erro": "rota inexistente", "rotas": ["/chamados/<numero>/resumo"]})
+        lote = u.path == "/chamados/resumos"
+        if not m and not lote:
+            return self.responder(404, {"erro": "rota inexistente",
+                                        "rotas": ["/chamados/<numero>/resumo", "/chamados/resumos"]})
         if not TOKEN:
             return self.responder(403, {"erro": "defina API_TOKEN no servidor para liberar o envio de resumos"})
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             return self.responder(401, {"erro": "não autorizado"})
         try:
             tamanho = int(self.headers.get("Content-Length") or 0)
-            if tamanho > MAX_RESUMO * 4 + 1024:
+            limite = (MAX_LOTE if lote else 1) * (MAX_RESUMO * 4 + 1024)
+            if tamanho > limite:
                 return self.responder(413, {"erro": "corpo grande demais"})
             corpo = json.loads(self.rfile.read(tamanho) or b"{}")
         except (ValueError, UnicodeDecodeError):
@@ -414,13 +458,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn = disp.conectar()
             try:
-                r = gravar_resumo(conn, unquote(m.group(1)), corpo)
+                r = gravar_resumos(conn, corpo) if lote else gravar_resumo(conn, unquote(m.group(1)), corpo)
             finally:
                 conn.close()
         except ValueError as e:
             return self.responder(400, {"erro": str(e)})
         except Exception as e:  # noqa: BLE001
             return self.responder(500, {"erro": str(e)})
+        if lote:
+            return self.responder(200, r)
         return self.responder(201, r) if r else self.responder(404, {"erro": "chamado não encontrado"})
 
     def log_message(self, fmt, *args):
