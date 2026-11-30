@@ -164,3 +164,24 @@ def test_resumos_em_massa_sem_limite_de_quantidade(banco):
     r = api.gravar_resumos(banco, [{"chamado": "I2607-1", "resumo": f"versão {n}"} for n in range(600)])
     assert r["ok"] and len(r["GRAVADOS"]) == 600
     assert api.ultimo_resumo(banco, "I2607-1")["TEXTO"] == "versão 599"
+
+
+def test_secao_chamados_filtra_prefixo_e_usa_resumo(banco):
+    import relatorio
+    banco.execute("INSERT INTO objetos (id, relatorio, item, grupo, nome, ativo_desde) VALUES "
+                  "(3,'tid-usinas','GAPG','GERACAO','GAPG',0),(4,'tid-usinas','NEXX','GERACAO','NEXX',0)")
+    banco.execute("INSERT INTO incidentes (objeto_id, zabbix_eventid, inicio, fim, chamado) VALUES "
+                  "(3,'g1',?,?,'I2607-GA'),(4,'n1',?,?,'I2607-NE')", (INI + H, INI + 2 * H, INI + 3 * H, INI + 4 * H))
+    api.gravar_resumo(banco, "I2607-GA", {"resumo": "Resumo GA"})
+    s = {"tipo": "chamados", "titulo": "T", "relatorio": "tid-usinas"}
+    todos = relatorio.chamados_mes(banco, {"cliente": "ENGIE"}, s, MES)
+    assert {q["chamado"] for q in todos} == {"I 2607 2", "I2607-GA", "I2607-NE"}
+    ga = relatorio.chamados_mes(banco, {"cliente": "ENGIE"}, dict(s, prefixo="GA"), MES)
+    assert [(q["chamado"], q["acao"]) for q in ga] == [("I2607-GA", "Resumo GA")]
+    assert len(relatorio.chamados_mes(banco, {"cliente": "ENGIE"}, dict(s, prefixo="GA,NE"), MES)) == 2
+
+
+def test_todos_os_relatorios_tem_secao_de_chamados():
+    import relatorio
+    for rid, d in relatorio.definicoes().items():
+        assert any(s["tipo"] == "chamados" for s in d["secoes"]), rid

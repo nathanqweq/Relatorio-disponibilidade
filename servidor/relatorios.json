@@ -54,6 +54,17 @@
         "titulo": "Disponibilidade Aplicações",
         "relatorio": "tid-aplicacoes",
         "por": "grupo"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês — Usinas",
+        "relatorio": "tid-usinas",
+        "formato": "powerplant"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês — Aplicações",
+        "relatorio": "tid-aplicacoes"
       }
     ]
   },
@@ -95,6 +106,13 @@
         "relatorio": "tid-usinas",
         "prefixo": "NE",
         "formato": "powerplant"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês",
+        "relatorio": "tid-usinas",
+        "prefixo": "GA,NE",
+        "formato": "powerplant"
       }
     ]
   },
@@ -123,6 +141,11 @@
         "rotulo": "Link",
         "descricao": true,
         "ordem": "nome"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês",
+        "relatorio": "links-internet"
       }
     ]
   },
@@ -166,6 +189,12 @@
           "EBT": "Embratel",
           "OI": "Oi"
         }
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês",
+        "relatorio": "links-mpls",
+        "formato": "apos_on"
       }
     ]
   },
@@ -190,6 +219,11 @@
       {
         "tipo": "tabela",
         "titulo": "Firewalls Sci",
+        "relatorio": "firewalls-sci"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês",
         "relatorio": "firewalls-sci"
       }
     ]
@@ -246,6 +280,13 @@
         "relatorio": "tid-usinas",
         "prefixo": "NE",
         "formato": "powerplant"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "2. Acionamentos no mês",
+        "relatorio": "tid-usinas",
+        "prefixo": "GA,NE",
+        "formato": "powerplant"
       }
     ]
   },
@@ -275,6 +316,11 @@
       {
         "tipo": "evidencias",
         "titulo": "Evidências disponibilidade",
+        "relatorio": "firewalls-sci"
+      },
+      {
+        "tipo": "chamados",
+        "titulo": "Acionamentos no mês",
         "relatorio": "firewalls-sci"
       }
     ]

@@ -162,7 +162,7 @@ def chamados_mes(conn, defn, s, mes):
     m_ini, m_fim = disp.limites_mes(mes)
     agora = int(time.time())
     fmt = lambda t: datetime.fromtimestamp(t, disp.TZ).strftime("%d/%m/%Y %H:%M:%S") if t else "em aberto"
-    sql = ("SELECT i.id, o.nome, o.grupo, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado "
+    sql = ("SELECT i.id, o.item, o.nome, o.grupo, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado "
            "FROM incidentes i JOIN objetos o ON o.id = i.objeto_id LEFT JOIN chamados c ON c.numero = i.chamado "
            "WHERE o.relatorio = ? AND i.chamado IS NOT NULL AND i.inicio < ? AND coalesce(i.fim, ?) > ?")
     args = [s["relatorio"], m_fim, agora, m_ini]
@@ -170,7 +170,8 @@ def chamados_mes(conn, defn, s, mes):
         sql += " AND o.grupo = ?"
         args.append(s["grupo"])
     out = []
-    for r in conn.execute(sql + " ORDER BY i.inicio DESC", args):
+    linhas = api.filtrar_prefixo([dict(r) for r in conn.execute(sql + " ORDER BY i.inicio DESC", args)], s.get("prefixo"))
+    for r in linhas:
         cob, _ = disp.situacao_expurgo(conn, r["id"])
         acao = disp.texto_chamado(conn, r["chamado"], r["importado"])
         out.append({"chamado": r["chamado"], "item": api.nome_exibicao(r["nome"], s.get("formato"), defn.get("cliente", "")),
