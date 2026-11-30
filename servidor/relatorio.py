@@ -242,18 +242,22 @@ table.t td.d { color: #6b7684; font-size: 7.8pt; }
 .ev-item { font-size: 10pt; margin: 8px 0 2px; break-after: avoid; } .ev-item.atencao b { color: #c98100; }
 .ev-item.critico b { color: #c62828; } .nota { margin: 2px 0 6px; font-size: 8.5pt; color: #3d4955; break-after: avoid; }
 table.ev-t { font-size: 7.6pt; table-layout: fixed; }
-table.ev-t th:nth-child(1) { width: 11%; } table.ev-t th:nth-child(2) { width: 17%; } table.ev-t th:nth-child(3), table.ev-t th:nth-child(4) { width: 12.5%; }
-table.ev-t th:nth-child(5) { width: 5.5%; } table.ev-t th:nth-child(6) { width: 41.5%; } table.ev-t td { vertical-align: top; } table.ev-t .nw { white-space: nowrap; }
-table.ev-t td { overflow-wrap: anywhere; word-break: break-word; }
-table.ev-t th.n, table.ev-t td.n { padding-left: 3px; padding-right: 3px; }   /* coluna Min. estreita */
-table.ev-t tr { break-inside: auto; }   /* resumo longo continua na página seguinte em vez de ser cortado */
+table.ev-t th:nth-child(1) { width: 15%; } table.ev-t th:nth-child(2) { width: 42%; }
+table.ev-t th:nth-child(3), table.ev-t th:nth-child(4) { width: 18%; } table.ev-t th:nth-child(5) { width: 7%; }
+table.ch-t th:nth-child(1) { width: 12%; } table.ch-t th:nth-child(2) { width: 21%; } table.ch-t th:nth-child(3) { width: 29.5%; }
+table.ch-t th:nth-child(4), table.ch-t th:nth-child(5) { width: 15.5%; } table.ch-t th:nth-child(6) { width: 6.5%; }
+.h3 { font-size: 10pt; color: #0B2E4F; margin: 10px 0 2px; break-after: avoid; } table.ev-t tr.ok td, table.ev-t td { color: #1d2733; }
+table.ev-t td { vertical-align: top; overflow-wrap: anywhere; word-break: break-word; } table.ev-t .nw { white-space: nowrap; }
+table.ev-t th.n, table.ev-t td.n { padding-left: 3px; padding-right: 3px; }
 table.ev-t thead { display: table-header-group; }   /* cabeçalho repetido quando a tabela muda de página */
+/* cada queda = linha de dados + linha da causa/ação logo abaixo, na largura toda */
+table.ev-t tr { break-inside: auto; }   /* resumo longo continua na página seguinte em vez de ser cortado */
+table.ev-t tr:nth-child(even) td { background: none; } table.ev-t tbody:nth-of-type(even) td { background: #f4f6f9; }
+table.ev-t tr.dados { break-after: avoid; } table.ev-t tr.dados td { border-bottom: none; padding-bottom: 1px; }
+table.ev-t tr.acao td { padding: 1px 6px 5px 14px; color: #3d4955; }
 table.ev-t tr.exp td { color: #8a94a0; } table.ev-t tr.exp td.n { text-decoration: line-through; }
 .selo { display: inline-block; background: #eef0f3; color: #3d4955; border: 1px solid #c9d0d8; border-radius: 3px;
         padding: 0 4px; font-size: 6.8pt; font-weight: bold; letter-spacing: .03em; }
-table.ch-t th:nth-child(1) { width: 10%; } table.ch-t th:nth-child(2) { width: 14%; } table.ch-t th:nth-child(3) { width: 16%; }
-table.ch-t th:nth-child(4), table.ch-t th:nth-child(5) { width: 11%; } table.ch-t th:nth-child(6) { width: 5.5%; } table.ch-t th:nth-child(7) { width: 32.5%; }
-.h3 { font-size: 10pt; color: #0B2E4F; margin: 10px 0 2px; break-after: avoid; } table.ev-t tr.ok td, table.ev-t td { color: #1d2733; }
 """
 
 
@@ -263,6 +267,16 @@ def tabela_html(linhas, meta, descricao=False, rotulo="Nome"):
                     + f'<td class="n">{fmt_pct(l["DISPONIBILIDADE"])}</td></tr>' for l in linhas)
     cab = f'<th>{e(rotulo)}</th>' + ('<th>Descrição</th>' if descricao else "") + '<th class="n">Disponibilidade</th>'
     return f'<table class="t"><thead><tr>{cab}</tr></thead><tbody>{corpo}</tbody></table>'
+
+
+def queda_html(q, com_item=False):
+    """Uma queda: linha com Chamado, (Item), Descrição, Down, Up e Min.; logo abaixo, a causa/ação na largura toda."""
+    exp = " exp" if q.get("expurgo") else ""
+    cels = [f'<td class="nw">{e(q["chamado"])}</td>'] + ([f'<td>{e(q["item"])}</td>'] if com_item else []) + [
+        f'<td>{e(q["descricao"])}</td>', f'<td>{e(q["down"])}</td>', f'<td>{e(q["up"])}</td>',
+        f'<td class="n">{q["minutos"]}</td>']
+    return (f'<tbody><tr class="dados{exp}">{"".join(cels)}</tr>'
+            f'<tr class="acao{exp}"><td colspan="{len(cels)}">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr></tbody>')
 
 
 def evidencias_html(dados, meta):
@@ -279,12 +293,8 @@ def evidencias_html(dados, meta):
         if n_exp:
             nota += (f" {n_exp} evento(s) desconsiderado(s) no cálculo da disponibilidade, "
                      "conforme indicado na tabela.")
-        linhas = "".join(
-            f'<tr{marca_expurgo(q)[0]}><td class="nw">{e(q["chamado"])}</td><td>{e(q["descricao"])}</td><td>{e(q["down"])}</td>'
-            f'<td>{e(q["up"])}</td><td class="n">{q["minutos"]}</td><td class="acao">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr>'
-            for q in quedas)
         tabela = (f'<table class="t ev-t"><thead><tr><th>Chamado</th><th>Descrição</th><th>Down</th><th>Up</th>'
-                  f'<th class="n">Min.</th><th>Ação tomada</th></tr></thead><tbody>{linhas}</tbody></table>'
+                  f'<th class="n">Min.</th></tr></thead>{"".join(queda_html(q) for q in quedas)}</table>'
                   if quedas else "")
         partes.append(f'<div class="evid"><div class="ev-item {classe(l["DISPONIBILIDADE"], meta)}">'
                       f'&bull; {e(l["NAME"])} – <b>{fmt_pct(l["DISPONIBILIDADE"])}</b></div>'
@@ -307,13 +317,9 @@ def secao_html(s, dados, meta):
         if not dados:
             corpo = '<p class="vazio">Nenhum chamado registrado no período.</p>'
         else:
-            linhas = "".join(
-                f'<tr{marca_expurgo(q)[0]}><td class="nw">{e(q["chamado"])}</td><td>{e(q["item"])}</td><td>{e(q["descricao"])}</td>'
-                f'<td>{e(q["down"])}</td><td>{e(q["up"])}</td><td class="n">{q["minutos"]}</td>'
-                f'<td class="acao">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr>' for q in dados)
             corpo = (f'<p class="lead">{len(dados)} acionamento(s) no mês</p><table class="t ev-t ch-t"><thead><tr>'
                      f'<th>Chamado</th><th>Item</th><th>Descrição</th><th>Down</th><th>Up</th><th class="n">Min.</th>'
-                     f'<th>Causa / ação tomada</th></tr></thead><tbody>{linhas}</tbody></table>')
+                     f'</tr></thead>{"".join(queda_html(q, com_item=True) for q in dados)}</table>')
         return f'<div class="secao"><h2>{e(s["titulo"])}</h2>{corpo}</div>'
     if s["tipo"] == "grupos":
         rotulos = s.get("rotulos", {})

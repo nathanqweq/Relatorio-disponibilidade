@@ -193,3 +193,16 @@ def test_quebras_de_linha_no_pdf():
     assert relatorio.e_linhas("Escapado\ntwice") == "Escapado<br>twice"          # '\n' literal vindo da IA
     assert relatorio.e_linhas("<b>a & b</b>") == "&lt;b&gt;a &amp; b&lt;/b&gt;"
     assert relatorio.e_linhas(None) == ""
+
+
+def test_queda_em_duas_linhas_sem_coluna_de_acao():
+    import relatorio
+    q = {"chamado": "I2611-1", "item": "UHCC", "descricao": "LINK DOWN", "down": "a", "up": "b", "minutos": 5,
+         "acao": "Linha 1\nLinha 2", "expurgo": None}
+    h = relatorio.queda_html(q, com_item=True)
+    assert h.count("<tr") == 2 and 'colspan="6"' in h and "<td>UHCC</td>" in h
+    assert "Linha 1<br>Linha 2" in h.split('class="acao"')[1]
+    assert 'colspan="5"' in relatorio.queda_html(q) and "UHCC" not in relatorio.queda_html(q)
+    secao = relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, [q], 99.9)
+    assert "Causa / ação tomada" not in secao and secao.count("<th") == 6
+    assert 'class="dados exp"' in relatorio.queda_html(dict(q, expurgo="total", motivo_expurgo="m"))
