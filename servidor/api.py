@@ -106,6 +106,7 @@ def disponibilidade(conn, q):
             grupos.setdefault(l["grupo"], []).append(l)
         out = [{"NAME": g or "(sem grupo)", "DISPONIBILIDADE": pct(media([x["disponibilidade"] for x in ls])),
                 "OBJETOS": len(ls), "SEGUNDOS_FORA": sum(x["segundos_fora"] for x in ls),
+                "SEGUNDOS_EXPURGO": sum(x["segundos_expurgo"] for x in ls),
                 "INCIDENTES": sum(x["incidentes"] for x in ls),
                 "CHAMADOS": sum(cham.get(x["objeto_id"], 0) for x in ls)} for g, ls in grupos.items()]
     else:

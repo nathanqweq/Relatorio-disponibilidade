@@ -216,3 +216,23 @@ def test_larguras_das_colunas_somam_100():
         assert len(ws) == n and sum(ws) == 100
     assert "<colgroup>" in relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, [
         {"chamado": "I1", "item": "X", "descricao": "d", "down": "a", "up": "b", "minutos": 1, "acao": "z", "expurgo": None}], 99.9)
+
+
+def test_coluna_tempo_indisponivel():
+    import relatorio
+    assert [relatorio.fmt_tempo(s) for s in (0, None, 30, 59 * 60, 3 * 3600 + 7 * 60 + 5)] == \
+           ["—", "—", "&lt;1min", "59min", "3h07min"]
+    l = {"NAME": "UHCC", "DISPONIBILIDADE": 99.61, "SEGUNDOS_FORA": 2 * 3600, "SEGUNDOS_EXPURGO": 3600}
+    h = relatorio.tabela_html([l], 99.9, tempo=True)
+    assert "Tempo fora" in h and "1h00min" in h                     # só o tempo que conta no %
+    assert h.index("Tempo fora") < h.index("Disponibilidade</th>")
+    assert "Tempo fora" not in relatorio.tabela_html([l], 99.9)         # sem a opção, como antes
+    sec = relatorio.secao_html({"tipo": "tabela", "titulo": "T", "tempo_fora": True}, [l], 99.9)
+    assert "1h00min" in sec
+
+
+def test_tempo_fora_usa_tabela_unica():
+    import relatorio
+    ls = [{"NAME": f"I{n}", "DISPONIBILIDADE": 100, "SEGUNDOS_FORA": 0} for n in range(20)]
+    assert 'class="duas"' in relatorio.secao_html({"tipo": "tabela", "titulo": "T"}, ls, 99.9)
+    assert 'class="duas"' not in relatorio.secao_html({"tipo": "tabela", "titulo": "T", "tempo_fora": True}, ls, 99.9)

@@ -40,20 +40,23 @@
         "titulo": "Disponibilidade Usinas",
         "relatorio": "tid-usinas",
         "grupo": "GERACAO",
-        "formato": "powerplant"
+        "formato": "powerplant",
+        "tempo_fora": true
       },
       {
         "tipo": "tabela",
         "titulo": "Disponibilidade Usinas Transmissão",
         "relatorio": "tid-usinas",
         "grupo": "TRANSMISSAO",
-        "formato": "powerplant"
+        "formato": "powerplant",
+        "tempo_fora": true
       },
       {
         "tipo": "tabela",
         "titulo": "Disponibilidade Aplicações",
         "relatorio": "tid-aplicacoes",
-        "por": "grupo"
+        "por": "grupo",
+        "tempo_fora": true
       },
       {
         "tipo": "chamados",

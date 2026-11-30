@@ -225,6 +225,7 @@ table.t th { background: #0B2E4F; color: #fff; text-align: left; font-size: 7.5p
 table.t td { padding: 3px 6px; border-bottom: 1px solid #dfe4ea; }
 table.t tr:nth-child(even) td { background: #f4f6f9; }
 table.t .n { text-align: right; white-space: nowrap; font-weight: bold; }
+table.t .tf { text-align: right; white-space: nowrap; padding-left: 4px; padding-right: 4px; } table.t td.tf { color: #3d4955; }
 tr.ok .n { color: #1e9e5a; } tr.atencao .n { color: #c98100; } tr.critico .n, tr.critico td { color: #c62828; }
 table.duas { width: 100%; border-collapse: collapse; } table.duas > tbody > tr > td { width: 50%; vertical-align: top; padding: 0; }
 table.duas > tbody > tr > td:first-child { padding-right: 6px; } table.duas > tbody > tr > td:last-child { padding-left: 6px; }
@@ -258,11 +259,26 @@ table.ev-t tr.exp td { color: #8a94a0; } table.ev-t tr.exp td.n { text-decoratio
 """
 
 
-def tabela_html(linhas, meta, descricao=False, rotulo="Nome"):
+def fmt_tempo(segundos):
+    """Tempo indisponível contabilizado: '—', '<1min', '45min', '3h07min'."""
+    s = int(segundos or 0)
+    if s <= 0:
+        return "—"
+    if s < 60:
+        return "&lt;1min"
+    h, m = divmod(s // 60, 60)
+    return f"{h}h{m:02d}min" if h else f"{m}min"
+
+
+def tabela_html(linhas, meta, descricao=False, rotulo="Nome", tempo=False):
+    """tempo=True: coluna "Tempo fora" (fora − desconsiderado, o mesmo que entra no %) antes da disponibilidade."""
     corpo = "".join(f'<tr class="{classe(l["DISPONIBILIDADE"], meta)}"><td>{e(l["NAME"])}</td>'
                     + (f'<td class="d">{e(l.get("DESCRICAO") or "")}</td>' if descricao else "")
+                    + (f'<td class="tf">{fmt_tempo((l.get("SEGUNDOS_FORA") or 0) - (l.get("SEGUNDOS_EXPURGO") or 0))}</td>'
+                       if tempo else "")
                     + f'<td class="n">{fmt_pct(l["DISPONIBILIDADE"])}</td></tr>' for l in linhas)
-    cab = f'<th>{e(rotulo)}</th>' + ('<th>Descrição</th>' if descricao else "") + '<th class="n">Disponibilidade</th>'
+    cab = (f'<th>{e(rotulo)}</th>' + ('<th>Descrição</th>' if descricao else "")
+           + ('<th class="tf">Tempo fora</th>' if tempo else "") + '<th class="n">Disponibilidade</th>')
     return f'<table class="t"><thead><tr>{cab}</tr></thead><tbody>{corpo}</tbody></table>'
 
 
@@ -336,12 +352,13 @@ def secao_html(s, dados, meta):
             cab = (f'<div class="grupo"><span class="gn">{e(rotulos.get(g["NAME"], g["NAME"]))}</span>'
                    f'<span class="gv {classe(v, meta)}">{fmt_pct(v)}</span>'
                    f'<span class="gs">{n} {"item" if n == 1 else "itens"} · {g["INCIDENTES"]} queda(s)</span></div>')
-            if n > 12 and not desc:
+            tempo = bool(s.get("tempo_fora"))
+            if n > 12 and not desc and not tempo:   # com "Tempo fora" não cabe em meia página
                 meio = (n + 1) // 2
-                corpo = (f'<table class="duas"><tr><td>{tabela_html(linhas[:meio], meta, rotulo=s.get("rotulo", "Nome"))}</td>'
-                         f'<td>{tabela_html(linhas[meio:], meta, rotulo=s.get("rotulo", "Nome"))}</td></tr></table>')
+                corpo = (f'<table class="duas"><tr><td>{tabela_html(linhas[:meio], meta, rotulo=s.get("rotulo", "Nome"), tempo=tempo)}</td>'
+                         f'<td>{tabela_html(linhas[meio:], meta, rotulo=s.get("rotulo", "Nome"), tempo=tempo)}</td></tr></table>')
             else:
-                corpo = tabela_html(linhas, meta, desc, s.get("rotulo", "Nome"))
+                corpo = tabela_html(linhas, meta, desc, s.get("rotulo", "Nome"), tempo=tempo)
             junta = " junta" if n <= 40 else ""
             partes.append(f'<div class="bloco{junta}">{cab}{corpo}</div>')
             if ev is not None:
@@ -352,12 +369,13 @@ def secao_html(s, dados, meta):
         return f'<div class="secao junta"><h2>{e(s["titulo"])}</h2><p class="vazio">Sem itens medidos no período.</p></div>'
     abaixo = sum(1 for l in dados if l["DISPONIBILIDADE"] is not None and l["DISPONIBILIDADE"] < meta)
     lead = f'<p class="lead">{len(dados)} itens · {abaixo} abaixo da meta de {fmt_pct(meta)}</p>'
-    if len(dados) > 12:
+    tempo = bool(s.get("tempo_fora"))
+    if len(dados) > 12 and not tempo:   # com "Tempo fora" não cabe em meia página
         meio = (len(dados) + 1) // 2
-        corpo = (f'<table class="duas"><tr><td>{tabela_html(dados[:meio], meta)}</td>'
-                 f'<td>{tabela_html(dados[meio:], meta)}</td></tr></table>')
+        corpo = (f'<table class="duas"><tr><td>{tabela_html(dados[:meio], meta, tempo=tempo)}</td>'
+                 f'<td>{tabela_html(dados[meio:], meta, tempo=tempo)}</td></tr></table>')
     else:
-        corpo = tabela_html(dados, meta)
+        corpo = tabela_html(dados, meta, tempo=tempo)
     junta = " junta" if len(dados) <= 50 else ""   # seção curta não quebra entre páginas
     return f'<div class="secao{junta}"><h2>{e(s["titulo"])}</h2>{lead}{corpo}</div>'
 
