@@ -206,3 +206,13 @@ def test_queda_em_duas_linhas_sem_coluna_de_acao():
     secao = relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, [q], 99.9)
     assert "Causa / ação tomada" not in secao and secao.count("<th") == 6
     assert 'class="dados exp"' in relatorio.queda_html(dict(q, expurgo="total", motivo_expurgo="m"))
+
+
+def test_larguras_das_colunas_somam_100():
+    import re
+    import relatorio
+    for com_item, n in ((True, 6), (False, 5)):
+        ws = [float(w) for w in re.findall(r"width:([\d.]+)%", relatorio.queda_cols(com_item))]
+        assert len(ws) == n and sum(ws) == 100
+    assert "<colgroup>" in relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, [
+        {"chamado": "I1", "item": "X", "descricao": "d", "down": "a", "up": "b", "minutos": 1, "acao": "z", "expurgo": None}], 99.9)

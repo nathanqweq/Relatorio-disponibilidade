@@ -241,11 +241,8 @@ table.t td.d { color: #6b7684; font-size: 7.8pt; }
 .ev { margin: 4px 0 10px 18px; padding: 0; } .evid { margin: 0 0 14px; }
 .ev-item { font-size: 10pt; margin: 8px 0 2px; break-after: avoid; } .ev-item.atencao b { color: #c98100; }
 .ev-item.critico b { color: #c62828; } .nota { margin: 2px 0 6px; font-size: 8.5pt; color: #3d4955; break-after: avoid; }
-table.ev-t { font-size: 7.6pt; table-layout: fixed; }
-table.ev-t th:nth-child(1) { width: 15%; } table.ev-t th:nth-child(2) { width: 42%; }
-table.ev-t th:nth-child(3), table.ev-t th:nth-child(4) { width: 18%; } table.ev-t th:nth-child(5) { width: 7%; }
-table.ch-t th:nth-child(1) { width: 12%; } table.ch-t th:nth-child(2) { width: 21%; } table.ch-t th:nth-child(3) { width: 29.5%; }
-table.ch-t th:nth-child(4), table.ch-t th:nth-child(5) { width: 15.5%; } table.ch-t th:nth-child(6) { width: 6.5%; }
+/* larguras no <colgroup> (queda_cols): em width de célula o WeasyPrint soma o padding e a tabela passa da página */
+table.ev-t { width: 100%; font-size: 7.6pt; table-layout: fixed; }
 .h3 { font-size: 10pt; color: #0B2E4F; margin: 10px 0 2px; break-after: avoid; } table.ev-t tr.ok td, table.ev-t td { color: #1d2733; }
 table.ev-t td { vertical-align: top; overflow-wrap: anywhere; word-break: break-word; } table.ev-t .nw { white-space: nowrap; }
 table.ev-t th.n, table.ev-t td.n { padding-left: 3px; padding-right: 3px; }
@@ -267,6 +264,12 @@ def tabela_html(linhas, meta, descricao=False, rotulo="Nome"):
                     + f'<td class="n">{fmt_pct(l["DISPONIBILIDADE"])}</td></tr>' for l in linhas)
     cab = f'<th>{e(rotulo)}</th>' + ('<th>Descrição</th>' if descricao else "") + '<th class="n">Disponibilidade</th>'
     return f'<table class="t"><thead><tr>{cab}</tr></thead><tbody>{corpo}</tbody></table>'
+
+
+def queda_cols(com_item=False):
+    """Larguras das colunas (somam 100%): Chamado, (Item), Descrição, Down, Up, Min."""
+    ws = [12, 21, 29.5, 15.5, 15.5, 6.5] if com_item else [15, 42, 18, 18, 7]
+    return "<colgroup>" + "".join(f'<col style="width:{w}%">' for w in ws) + "</colgroup>"
 
 
 def queda_html(q, com_item=False):
@@ -293,7 +296,7 @@ def evidencias_html(dados, meta):
         if n_exp:
             nota += (f" {n_exp} evento(s) desconsiderado(s) no cálculo da disponibilidade, "
                      "conforme indicado na tabela.")
-        tabela = (f'<table class="t ev-t"><thead><tr><th>Chamado</th><th>Descrição</th><th>Down</th><th>Up</th>'
+        tabela = (f'<table class="t ev-t">{queda_cols()}<thead><tr><th>Chamado</th><th>Descrição</th><th>Down</th><th>Up</th>'
                   f'<th class="n">Min.</th></tr></thead>{"".join(queda_html(q) for q in quedas)}</table>'
                   if quedas else "")
         partes.append(f'<div class="evid"><div class="ev-item {classe(l["DISPONIBILIDADE"], meta)}">'
@@ -317,7 +320,7 @@ def secao_html(s, dados, meta):
         if not dados:
             corpo = '<p class="vazio">Nenhum chamado registrado no período.</p>'
         else:
-            corpo = (f'<p class="lead">{len(dados)} acionamento(s) no mês</p><table class="t ev-t ch-t"><thead><tr>'
+            corpo = (f'<p class="lead">{len(dados)} acionamento(s) no mês</p><table class="t ev-t ch-t">{queda_cols(True)}<thead><tr>'
                      f'<th>Chamado</th><th>Item</th><th>Descrição</th><th>Down</th><th>Up</th><th class="n">Min.</th>'
                      f'</tr></thead>{"".join(queda_html(q, com_item=True) for q in dados)}</table>')
         return f'<div class="secao"><h2>{e(s["titulo"])}</h2>{corpo}</div>'
