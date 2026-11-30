@@ -12,7 +12,7 @@ Pensada para o Grafana (datasource Infinity) e para baixar os PDFs.
     GET /chamados/<numero>                            (TOPdesk, ações dos analistas, quedas e resumo: para a IA resumir)
     GET /chamados/<numero>/atividades[?analista=1][&formato=texto]   (só as ações, num texto pronto para resumir)
     POST /chamados/<numero>/resumo  {"resumo": "...", "autor": "ia"}   (exige API_TOKEN; guarda histórico)
-    POST /chamados/resumos  {"autor": "ia", "resumos": [{"chamado": "...", "resumo": "..."}, ...]}   (em massa, até 500)
+    POST /chamados/resumos  {"autor": "ia", "resumos": [{"chamado": "...", "resumo": "..."}, ...]}   (em massa; corpo até API_MAX_CORPO_MB, padrão 50)
     GET /relatorios                                   (relatórios PDF definidos em relatorios.json)
     GET /relatorio.pdf?relatorio=tid[&mes=2026-10][&recalcular=1]
     GET /relatorio.pdf?relatorio=tid&de=2026-10-26&ate=2026-10-30      (período livre, dias inteiros)
@@ -282,7 +282,7 @@ def gravar_resumo(conn, numero, corpo, commit=True):
     return {"ok": True, "ID": cur.lastrowid, "CHAMADO": numero, "RESUMO": ultimo_resumo(conn, numero)}
 
 
-MAX_LOTE = 500
+MAX_CORPO_LOTE = int(float(os.getenv("API_MAX_CORPO_MB") or 50) * 1024 * 1024)   # sem limite de quantidade, só de tamanho
 
 
 def gravar_resumos(conn, corpo):
@@ -291,8 +291,6 @@ def gravar_resumos(conn, corpo):
     lista = corpo.get("resumos") if isinstance(corpo, dict) else corpo
     if not isinstance(lista, list) or not lista:
         raise ValueError('envie {"resumos": [{"chamado": "...", "resumo": "..."}]}')
-    if len(lista) > MAX_LOTE:
-        raise ValueError(f"no máximo {MAX_LOTE} resumos de cada vez")
     padrao = corpo.get("autor") if isinstance(corpo, dict) else None
     gravados, erros = [], []
     try:
@@ -449,9 +447,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(401, {"erro": "não autorizado"})
         try:
             tamanho = int(self.headers.get("Content-Length") or 0)
-            limite = (MAX_LOTE if lote else 1) * (MAX_RESUMO * 4 + 1024)
+            limite = MAX_CORPO_LOTE if lote else MAX_RESUMO * 4 + 1024
             if tamanho > limite:
-                return self.responder(413, {"erro": "corpo grande demais"})
+                return self.responder(413, {"erro": f"corpo grande demais (máximo {limite // 1024} KB"
+                                                    + ("; aumente API_MAX_CORPO_MB ou divida em partes)" if lote else ")")})
             corpo = json.loads(self.rfile.read(tamanho) or b"{}")
         except (ValueError, UnicodeDecodeError):
             return self.responder(400, {"erro": "corpo deve ser JSON"})

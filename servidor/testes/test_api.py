@@ -158,3 +158,9 @@ def test_http_resumos_em_massa(servidor):
     assert pedir(f"{servidor}/chamados/resumos", {"x": 1})[0] == 400
     assert pedir(f"{servidor}/chamados/resumos", {"resumos": [{"chamado": "I2607-1", "resumo": "x"}]},
                  token="errado")[0] == 401
+
+
+def test_resumos_em_massa_sem_limite_de_quantidade(banco):
+    r = api.gravar_resumos(banco, [{"chamado": "I2607-1", "resumo": f"versão {n}"} for n in range(600)])
+    assert r["ok"] and len(r["GRAVADOS"]) == 600
+    assert api.ultimo_resumo(banco, "I2607-1")["TEXTO"] == "versão 599"
