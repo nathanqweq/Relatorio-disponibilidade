@@ -343,3 +343,16 @@ def test_desconsiderar_pelo_chamado_sem_aprovacao(conn):
     conn.execute("UPDATE expurgos SET status='rejeitado' WHERE incidente_id=?", (i2,))      # "contabilizar"
     l = por_item(disp.calcular(conn, "links", MES, agora=FIM + 10))["UHSA_OI"]
     assert l["segundos_fora"] - l["segundos_expurgo"] == 1 * H
+
+
+def test_relatorio_usa_resumo_da_ia_e_cai_na_acao_do_analista(conn):
+    conn.execute("INSERT INTO chamados (numero) VALUES ('I2607-1'),('I2607-2')")
+    conn.execute("INSERT INTO chamado_acoes (id, chamado, clock, texto) VALUES ('a1','I2607-1',1,'Ação do analista')")
+    assert disp.texto_chamado(conn, "I2607-1", True) == "Ação do analista"            # sem resumo: como antes
+    assert disp.texto_chamado(conn, "I2607-2", True) == "Sem ação registrada no chamado."
+    assert disp.texto_chamado(conn, "I2607-3", None) == "Chamado ainda não consultado no TOPdesk."
+    assert disp.texto_chamado(conn, None, None) == "Sem chamado registrado."
+    conn.execute("INSERT INTO chamado_resumos (chamado, texto) VALUES ('I2607-1','antigo'),('I2607-1','Resumo da IA'),"
+                 "('I2607-3','Resumo sem TOPdesk')")
+    assert disp.texto_chamado(conn, "I2607-1", True) == "Resumo da IA"                # o mais recente vale
+    assert disp.texto_chamado(conn, "I2607-3", None) == "Resumo sem TOPdesk"

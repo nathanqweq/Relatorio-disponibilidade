@@ -126,7 +126,7 @@ def montar(conn, defn, mes):
 
 
 def evidencias(conn, defn, s, mes):
-    """Itens abaixo de 100% no mês, cada um com as quedas, o chamado e a ação registrada pelo analista."""
+    """Itens abaixo de 100% no mês, cada um com as quedas, o chamado e o resumo da IA (ou a ação do analista)."""
     q = {"mes": mes, "relatorio": s["relatorio"], "cliente": defn.get("cliente", "")}
     for k in ("grupo", "prefixo", "formato"):
         if s.get(k):
@@ -146,12 +146,7 @@ def evidencias(conn, defn, s, mes):
                 "WHERE o.relatorio = ? AND o.item = ? AND i.inicio < ? AND coalesce(i.fim, ?) > ? ORDER BY i.inicio",
                 (s["relatorio"], l["ITEM"], m_fim, agora, m_ini)):
             cob, _ = disp.situacao_expurgo(conn, r["id"])
-            if not r["chamado"]:
-                acao = "Sem chamado registrado."
-            elif not r["importado"]:
-                acao = "Chamado ainda não consultado no TOPdesk."
-            else:
-                acao = disp.acao_principal(conn, r["chamado"]) or "Sem ação registrada no chamado."
+            acao = disp.texto_chamado(conn, r["chamado"], r["importado"])
             quedas.append({"chamado": r["chamado"] or "—", "descricao": r["titulo"] or r["problema"] or "",
                            "down": fmt(r["inicio"]), "up": fmt(r["fim"]),
                            "minutos": int(((r["fim"] or agora) - r["inicio"]) // 60), "acao": acao,
@@ -177,8 +172,7 @@ def chamados_mes(conn, defn, s, mes):
     out = []
     for r in conn.execute(sql + " ORDER BY i.inicio DESC", args):
         cob, _ = disp.situacao_expurgo(conn, r["id"])
-        acao = (disp.acao_principal(conn, r["chamado"]) if r["importado"] else None) or \
-            ("Chamado ainda não consultado no TOPdesk." if not r["importado"] else "Sem ação registrada no chamado.")
+        acao = disp.texto_chamado(conn, r["chamado"], r["importado"])
         out.append({"chamado": r["chamado"], "item": api.nome_exibicao(r["nome"], s.get("formato"), defn.get("cliente", "")),
                     "grupo": r["grupo"], "descricao": r["titulo"] or r["problema"] or "",
                     "down": fmt(r["inicio"]), "up": fmt(r["fim"]),

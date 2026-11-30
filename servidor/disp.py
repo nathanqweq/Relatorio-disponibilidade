@@ -654,6 +654,20 @@ def acao_principal(conn, numero):
     return r["texto"] if r else None
 
 
+def resumo_chamado(conn, numero):
+    """Resumo mais recente enviado pela IA (POST /chamados/.../resumo), ou None."""
+    r = conn.execute("SELECT texto FROM chamado_resumos WHERE chamado=? ORDER BY id DESC LIMIT 1", (numero,)).fetchone()
+    return r["texto"] if r else None
+
+
+def texto_chamado(conn, numero, importado):
+    """O que o relatório mostra para o chamado: o resumo da IA; sem ele, a última ação do analista."""
+    if not numero:
+        return "Sem chamado registrado."
+    return resumo_chamado(conn, numero) or (acao_principal(conn, numero) if importado else None) or \
+        ("Sem ação registrada no chamado." if importado else "Chamado ainda não consultado no TOPdesk.")
+
+
 def limpar(conn, meses, agora=None, incluir_fechamentos=False):
     """Apaga dados mais antigos que o início do mês (atual − meses). Objetos e triggers ficam."""
     agora = int(agora or time.time())
@@ -959,7 +973,8 @@ def main():
         for x in conn.execute("SELECT * FROM chamado_acoes WHERE chamado=? ORDER BY clock", (a.numero,)):
             print(f"\n  {fmt(x['clock'])}  {x['autor'] or '-'}{'' if x['analista'] else ' (solicitante/sistema)'}")
             print("    " + (x["texto"] or "").replace("\n", "\n    "))
-        print(f"\n  ação no relatório: {acao_principal(conn, a.numero) or '-'}")
+        origem = "resumo da IA" if resumo_chamado(conn, a.numero) else "ação do analista"
+        print(f"\n  no relatório ({origem}): {texto_chamado(conn, a.numero, True)}")
     elif a.cmd == "remover-item":
         c = remover_item(conn, a.id, a.por, a.incluir_fechados)
         print(f"{c['relatorio']} / {c['item']} removido: {c['incidentes']} queda(s), {c['expurgos']} expurgo(s)")
