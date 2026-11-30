@@ -47,6 +47,13 @@ def e(t):
     return html.escape("" if t is None else str(t))
 
 
+def e_linhas(t):
+    """Texto com várias linhas (resumo da IA, ação do analista): cada quebra vira <br>.
+    Aceita também o '\\n' literal que chega quando o JSON foi escapado duas vezes."""
+    t = ("" if t is None else str(t)).replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n")
+    return "<br>".join(html.escape(l) for l in t.strip().split("\n"))
+
+
 def fmt_pct(v):
     if v is None:
         return "—"
@@ -237,7 +244,9 @@ table.t td.d { color: #6b7684; font-size: 7.8pt; }
 table.ev-t { font-size: 7.6pt; table-layout: fixed; }
 table.ev-t th:nth-child(1) { width: 11%; } table.ev-t th:nth-child(2) { width: 17%; } table.ev-t th:nth-child(3), table.ev-t th:nth-child(4) { width: 12.5%; }
 table.ev-t th:nth-child(5) { width: 8%; } table.ev-t th:nth-child(6) { width: 39%; } table.ev-t td { vertical-align: top; } table.ev-t .nw { white-space: nowrap; }
-table.ev-t td.acao { white-space: pre-line; }
+table.ev-t td { overflow-wrap: anywhere; word-break: break-word; }
+table.ev-t tr { break-inside: auto; }   /* resumo longo continua na página seguinte em vez de ser cortado */
+table.ev-t thead { display: table-header-group; }   /* cabeçalho repetido quando a tabela muda de página */
 table.ev-t tr.exp td { color: #8a94a0; } table.ev-t tr.exp td.n { text-decoration: line-through; }
 .selo { display: inline-block; background: #eef0f3; color: #3d4955; border: 1px solid #c9d0d8; border-radius: 3px;
         padding: 0 4px; font-size: 6.8pt; font-weight: bold; letter-spacing: .03em; }
@@ -271,7 +280,7 @@ def evidencias_html(dados, meta):
                      "conforme indicado na tabela.")
         linhas = "".join(
             f'<tr{marca_expurgo(q)[0]}><td class="nw">{e(q["chamado"])}</td><td>{e(q["descricao"])}</td><td>{e(q["down"])}</td>'
-            f'<td>{e(q["up"])}</td><td class="n">{q["minutos"]}</td><td class="acao">{marca_expurgo(q)[1]}{e(q["acao"])}</td></tr>'
+            f'<td>{e(q["up"])}</td><td class="n">{q["minutos"]}</td><td class="acao">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr>'
             for q in quedas)
         tabela = (f'<table class="t ev-t"><thead><tr><th>Chamado</th><th>Descrição</th><th>Down</th><th>Up</th>'
                   f'<th class="n">Min.</th><th>Ação tomada</th></tr></thead><tbody>{linhas}</tbody></table>'
@@ -300,7 +309,7 @@ def secao_html(s, dados, meta):
             linhas = "".join(
                 f'<tr{marca_expurgo(q)[0]}><td class="nw">{e(q["chamado"])}</td><td>{e(q["item"])}</td><td>{e(q["descricao"])}</td>'
                 f'<td>{e(q["down"])}</td><td>{e(q["up"])}</td><td class="n">{q["minutos"]}</td>'
-                f'<td class="acao">{marca_expurgo(q)[1]}{e(q["acao"])}</td></tr>' for q in dados)
+                f'<td class="acao">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr>' for q in dados)
             corpo = (f'<p class="lead">{len(dados)} acionamento(s) no mês</p><table class="t ev-t ch-t"><thead><tr>'
                      f'<th>Chamado</th><th>Item</th><th>Descrição</th><th>Down</th><th>Up</th><th class="n">Min.</th>'
                      f'<th>Causa / ação tomada</th></tr></thead><tbody>{linhas}</tbody></table>')

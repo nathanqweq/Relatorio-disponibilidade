@@ -185,3 +185,11 @@ def test_todos_os_relatorios_tem_secao_de_chamados():
     import relatorio
     for rid, d in relatorio.definicoes().items():
         assert any(s["tipo"] == "chamados" for s in d["secoes"]), rid
+
+
+def test_quebras_de_linha_no_pdf():
+    import relatorio
+    assert relatorio.e_linhas("Linha 1\nLinha 2\r\nLinha 3") == "Linha 1<br>Linha 2<br>Linha 3"
+    assert relatorio.e_linhas("Escapado\ntwice") == "Escapado<br>twice"          # '\n' literal vindo da IA
+    assert relatorio.e_linhas("<b>a & b</b>") == "&lt;b&gt;a &amp; b&lt;/b&gt;"
+    assert relatorio.e_linhas(None) == ""
