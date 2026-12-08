@@ -586,7 +586,7 @@ Paginas.itens = async () => {
   const pct = (v) => (v === null || v === undefined ? "-" : v.toFixed(2).replace(".", ",") + "%");
   return [
     cabecalho("Itens medidos", botao("Remover um item", dialogoRemoverItem), botao("Sincronizar com o Zabbix", () => iniciarTarefa("sync-objetos"), "primario")),
-    h("p", { classe: "nota" }, "Os itens vêm das tags das triggers no Zabbix: para incluir, tirar ou renomear, altere lá. A sincronização roda a cada 10 minutos. Sem a tag, o item é encerrado: some dos meses seguintes, mas continua nos meses em que existiu, até você removê-lo."),
+    h("p", { classe: "nota" }, "Os itens vêm das tags das triggers no Zabbix: para incluir, use Monitorar hosts; para tirar ou renomear, altere lá. A sincronização roda a cada 10 minutos. Sem a tag, o item é encerrado: some dos meses seguintes, mas continua nos meses em que existiu, até você removê-lo."),
     f.el,
     h("div", { classe: "cartao" }, h("p", { classe: "nota" }, `${linhas.length} item(ns)`), tabela([
       { titulo: "Medição", valor: (i) => i.relatorio },
@@ -600,6 +600,146 @@ Paginas.itens = async () => {
       { titulo: "Disponib.", classe: "num", valor: (i) => pct(i.disponibilidade) },
       { titulo: "", valor: (i) => (i.ate ? pequeno("Remover", () => acao(() => conferirRemocao(i.id)), "perigo") : null) },
     ], linhas, { vazio: "Nenhum item com estes filtros." })),
+  ];
+};
+
+// ------------------------------------------------- monitorar hosts ----
+
+const AJUDA_TAGS = [
+  ["relatorio", "Sim", "Id da medição (ex.: tid-usinas). Uma trigger pode estar em mais de uma medição."],
+  ["item", "Não", "Nome do item no relatório. Sem a tag, vale o nome do host."],
+  ["grupo", "Não", "Operadora, GERACAO/TRANSMISSAO, aplicação... Sem a tag na trigger, vale a tag grupo do host."],
+];
+
+function dialogoMarcar(host, t) {
+  const modos = t.herdada
+    ? [["copia", "Criar trigger no host", "Só este host entra. A cópia abre um problema a mais no Zabbix para a mesma queda."],
+       ["template", `Marcar o template ${t.template || ""}`, "Todos os hosts desse template entram na medição de uma vez, um item por host."]]
+    : [["trigger", "Marcar esta trigger", "As tags vão direto na trigger do host."]];
+  const rel = h("input", { name: "relatorio", required: true, list: "lista-medicoes", autocomplete: "off", placeholder: "ex.: tid-usinas" });
+  const plano = h("div", { classe: "cartao", hidden: true });
+  const erro = h("div", { classe: "erro-form", hidden: true });
+  const simular = h("button", { type: "submit", classe: "primario" }, "Simular");
+  const gravar = h("button", { type: "button", classe: "perigo", disabled: true }, "Gravar no Zabbix");
+  const corpo = (aplicar) => ({ triggerid: t.triggerid, ...lerForm(form), aplicar });
+  const falhou = (e) => { erro.textContent = e.message; erro.hidden = false; erro.scrollIntoView({ block: "nearest" }); };
+  // mudou algo depois da simulação: precisa simular de novo antes de gravar
+  const form = h("form", {
+    classe: "formulario", oninput: () => { gravar.disabled = true; plano.hidden = true; },
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      erro.hidden = true;
+      simular.disabled = true;
+      try {
+        const p = await api("/zabbix/marcar", corpo(false));
+        plano.replaceChildren(h("h3", {}, "O que vai mudar no Zabbix"), h("ul", {}, p.resumo.map((l) => h("li", {}, l))),
+          p.avisos.map((a) => h("div", { classe: "alerta aviso" }, a)));
+        plano.hidden = false;
+        gravar.disabled = false;
+      } catch (e) { falhou(e); } finally { simular.disabled = false; }
+    },
+  },
+  h("h2", {}, `Medir: ${t.descricao}`),
+  h("p", { classe: "nota" }, `Host ${host.nome}. Primeiro simule: nada é gravado até você confirmar.`),
+  h("label", { classe: "campo" }, "Medição", rel,
+    h("datalist", { id: "lista-medicoes" }, LISTAS.medicoes.map((m) => h("option", { value: m }))),
+    h("span", { classe: "ajuda" }, "Escolha uma existente ou digite uma nova (letras minúsculas, números, - e _).")),
+  h("div", { classe: "duas" },
+    campo({ nome: "item", rotulo: "Item", placeholder: t.herdada ? "{HOST.NAME}" : host.nome, ajuda: "Nome no relatório. Vazio: nome do host." }),
+    campo({ nome: "grupo", rotulo: "Grupo", valor: host.grupo || "", ajuda: "Vazio: vale a tag grupo do host." })),
+  h("fieldset", { classe: "chips" }, h("legend", {}, "Como incluir"),
+    modos.map(([v, r, a], i) => h("label", { classe: "chip" }, h("input", { type: "radio", name: "modo", value: v, checked: i === 0 }),
+      h("span", {}, h("b", {}, r), h("small", {}, a))))),
+  plano, erro,
+  h("div", { classe: "rodape-dialogo" }, h("button", { type: "button", onclick: () => d.close() }, "Cancelar"), simular, gravar));
+  gravar.addEventListener("click", async () => {
+    gravar.disabled = true;
+    erro.hidden = true;
+    try {
+      const r = await api("/zabbix/marcar", corpo(true));
+      d.close();
+      toast(r.mensagem);
+      confirmar({
+        titulo: "Sincronizar agora?", perigo: false, botaoTexto: "Sincronizar agora",
+        texto: "O item entra em Itens medidos na próxima sincronização, que roda sozinha a cada 10 minutos. Quer rodar agora?",
+        enviar: async () => { iniciarTarefa("sync-objetos"); return {}; },
+      });
+    } catch (e) { falhou(e); gravar.disabled = false; }
+  });
+  const d = dialogo(form, true);
+  rel.focus();
+}
+
+async function dialogoTriggers(host) {
+  let trs;
+  try { trs = await api(`/zabbix/hosts/${host.hostid}/triggers`); } catch (e) { toast(e.message, "erro"); return; }
+  const d = dialogo([
+    h("h2", {}, `Triggers de ${host.nome}`),
+    h("p", { classe: "nota" }, "Escolha a trigger cujo problema significa que o host está fora (ex.: Unavailable by ICMP ping). Triggers desativadas não geram quedas."),
+    tabela([
+      { titulo: "Trigger", valor: (t) => [t.descricao, h("div", { classe: "ajuda mono" }, t.expressao || "")] },
+      { titulo: "Severidade", classe: "nw", valor: (t) => t.severidade },
+      { titulo: "Origem", valor: (t) => (t.herdada ? `template ${t.template || "?"}` : t.copia ? "cópia para medição" : "do host") },
+      { titulo: "Medições", valor: (t) => (t.medicoes.length ? t.medicoes.map((m) => [selo(m, "ok"), " "]) : "-") },
+      { titulo: "", classe: "nw", valor: (t) => [t.ativa ? null : [selo("desativada", "aviso"), " "],
+        pequeno("Medir", () => { d.close(); dialogoMarcar(host, t); }, "primario")] },
+    ], trs, { vazio: "Este host não tem triggers." }),
+    h("div", { classe: "rodape-dialogo" }, botao("Fechar", () => d.close())),
+  ], true);
+}
+
+function cartaoDashboard() {
+  const sel = campoEntrada({ nome: "relatorio", tipo: "select", opcoes: opcoesMedicao(false), obrigatorio: true });
+  const titulo = h("input", { name: "titulo", placeholder: "ex.: Links Internet", maxLength: 120 });
+  const baixar = h("button", { type: "submit" }, "Baixar dashboard");
+  const form = h("form", {
+    classe: "filtros", onsubmit: async (ev) => {
+      ev.preventDefault();
+      baixar.disabled = true;
+      try {
+        const r = await fetch(`/api/dashboards/${encodeURIComponent(sel.value)}.json` + consulta({ titulo: titulo.value }));
+        if (!r.ok) { const d = await r.json().catch(() => ({})); toast(d.erro || `Erro ${r.status}`, "erro"); return; }
+        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: `ENGIE_Disponibilidade_${sel.value}.json` });
+        document.body.append(a);
+        a.click();
+        a.remove();
+      } catch { toast("Sem conexão com o servidor do painel.", "erro"); } finally { baixar.disabled = false; }
+    },
+  }, h("label", { classe: "campo" }, "Medição", sel), h("label", { classe: "campo" }, "Título no Grafana", titulo), h("div", {}, baixar));
+  return h("div", { classe: "cartao" }, h("h2", {}, "Dashboard do Grafana"),
+    h("p", { classe: "nota" }, "Gera o dashboard de uma medição (resumo, grupos, itens e quedas). No Grafana: Dashboards → New → Import e escolha o arquivo. A medição aparece aqui depois que tiver itens sincronizados."),
+    LISTAS.medicoes.length ? form : h("div", { classe: "vazio" }, "Nenhuma medição com itens ainda."));
+}
+
+Paginas.monitorar = async () => {
+  const estado = (filtros.monitorar = filtros.monitorar || { busca: "", hosts: null });
+  const busca = h("input", { name: "busca", type: "search", value: estado.busca, placeholder: "Nome do host no Zabbix", required: true, minLength: 2 });
+  const lista = h("div", {});
+  const mostrar = (hosts) => lista.replaceChildren(tabela([
+    { titulo: "Host", valor: (x) => [x.nome, x.nome !== x.host ? h("div", { classe: "ajuda" }, x.host) : null] },
+    { titulo: "Templates", valor: (x) => x.templates.join(", ") || "-" },
+    { titulo: "Grupo (tag do host)", valor: (x) => x.grupo || "-" },
+    { titulo: "", classe: "nw", valor: (x) => [x.ativo ? null : [selo("desativado", "aviso"), " "], pequeno("Ver triggers", () => dialogoTriggers(x))] },
+  ], hosts, { vazio: "Nenhum host com esse nome." }));
+  if (estado.hosts) mostrar(estado.hosts);
+  const procurar = h("button", { type: "submit", classe: "primario" }, "Procurar");
+  const form = h("form", {
+    classe: "filtros", onsubmit: async (ev) => {
+      ev.preventDefault();
+      estado.busca = busca.value;
+      procurar.disabled = true;
+      try { estado.hosts = await api("/zabbix/hosts" + consulta({ busca: busca.value })); mostrar(estado.hosts); }
+      catch (e) { toast(e.message, "erro"); } finally { procurar.disabled = false; }
+    },
+  }, h("label", { classe: "campo" }, "Procurar host", busca), h("div", {}, procurar));
+  return [
+    cabecalho("Monitorar hosts", botao("Sincronizar com o Zabbix", () => iniciarTarefa("sync-objetos"))),
+    h("p", { classe: "nota" }, "Procure o host, escolha a trigger que representa a queda e a medição. O painel grava as tags na trigger do Zabbix e sempre mostra antes o que vai mudar. O token do Zabbix precisa de permissão de escrita nesses hosts (ou no template)."),
+    h("div", { classe: "cartao" }, form, lista),
+    cartaoDashboard(),
+    h("div", { classe: "cartao" }, h("h2", {}, "Tags que o sistema lê"), tabela([
+      { titulo: "Tag", valor: (t) => h("code", {}, t[0]) }, { titulo: "Obrigatória", valor: (t) => t[1] }, { titulo: "Valor", valor: (t) => t[2] },
+    ], AJUDA_TAGS), h("p", { classe: "nota" }, "As tags vão na trigger, não no host (só grupo pode vir do host). Os valores aceitam {HOST.NAME} e macros {$...}. Para tirar um host da medição, apague a tag relatorio da trigger no Zabbix.")),
   ];
 };
 
@@ -983,7 +1123,7 @@ Paginas.usuarios = async () => {
 
 const MENU = [
   [null, [["painel", "Painel"]]],
-  ["Operação", [["quedas", "Quedas"], ["expurgos", "Expurgos"], ["lacunas", "Lacunas"], ["itens", "Itens medidos"]]],
+  ["Operação", [["quedas", "Quedas"], ["expurgos", "Expurgos"], ["lacunas", "Lacunas"], ["itens", "Itens medidos"], ["monitorar", "Monitorar hosts"]]],
   ["Relatórios", [["relatorios", "Gerar relatório"], ["fechamento", "Fechamento"], ["pdfs", "Arquivos PDF"], ["definicoes", "Definições"]]],
   ["Sistema", [["tarefas", "Tarefas"], ["servicos", "Serviços e logs"], ["config", "Configuração"], ["backups", "Backups"], ["auditoria", "Auditoria"], ["usuarios", "Usuários"]]],
 ];

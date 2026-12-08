@@ -14,7 +14,7 @@ Os endereços reais são informados na instalação e ficam só no arquivo `env`
 
 | O que | Onde conseguir |
 | --- | --- |
-| Token de API do Zabbix | Zabbix: Users → API tokens, com usuário que leia os grupos dos relatórios |
+| Token de API do Zabbix | Zabbix: Users → API tokens, com usuário que leia os grupos dos relatórios. Para incluir hosts pelo painel (Monitorar hosts), o usuário precisa de escrita nesses grupos de hosts ou nos templates |
 | Usuário e senha de aplicação do TOPdesk | TOPdesk: perfil do operador → Senhas de aplicativo, com permissão de API REST. Pode ficar para depois |
 
 Rede necessária:
@@ -27,6 +27,8 @@ Rede necessária:
 ## 2. Marcar as triggers no Zabbix
 
 O sistema só mede o que tiver a tag `relatorio` numa trigger. Cada trigger marcada vira um item do relatório, e os problemas dela viram as quedas.
+
+O jeito mais simples é pelo painel, em **Monitorar hosts**: procure o host, escolha a trigger e a medição, e o painel grava as tags certas (sempre mostrando antes o que vai mudar). Para trigger herdada de template, ele oferece duas saídas: marcar a trigger no template (entram todos os hosts dele) ou criar no host uma trigger própria, com a tag `disponibilidade=copia`. Se as ações de notificação do Zabbix pegam todas as triggers, exclua essa tag nelas para não avisar em dobro. A tabela abaixo é para quem prefere marcar direto no Zabbix.
 
 | Tag | Obrigatória | Valor |
 | --- | --- | --- |

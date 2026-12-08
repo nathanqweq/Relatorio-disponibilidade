@@ -63,8 +63,13 @@ class Cliente:
 @pytest.fixture(scope="module")
 def srv(tmp_path_factory):
     pasta = tmp_path_factory.mktemp("painel")
-    for nome in ("admin.py", "disp.py", "api.py", "relatorio.py", "schema.sql", "relatorios.json"):
+    for nome in ("admin.py", "disp.py", "api.py", "relatorio.py", "schema.sql", "relatorios.json",
+                 "zabbix_marcar.py", "dashboard_medicao.py"):
         shutil.copy(ORIGEM / nome, pasta / nome)
+    # modelo dos dashboards, como o instalar.py deixa em <instalação>/grafana/lib
+    (pasta / "grafana" / "lib").mkdir(parents=True)
+    for nome in ("comum.py", "modelo_base_TID.json"):
+        shutil.copy(ORIGEM.parent / "grafana" / nome, pasta / "grafana" / "lib" / nome)
     shutil.copytree(ORIGEM / "admin_web", pasta / "admin_web")
     (pasta / "testes").mkdir()
     for nome in ("conftest.py", "test_disp.py"):
@@ -574,3 +579,27 @@ def test_auditoria_registra_quem_fez(cli):
     painel = cli.get("/api/auditoria")[1]["painel"]
     assert painel[0]["usuario"] == "ana" and painel[0]["acao"] == "backup-criar"
     assert any(a["acao"] == "login-falhou" for a in painel)
+
+
+def test_monitorar_hosts_pelo_painel(cli, anon, srv):
+    assert anon.get("/api/zabbix/hosts?busca=host")[0] == 401
+    assert anon.post("/api/zabbix/marcar", {"triggerid": "1"})[0] == 401
+    s, d = cli.post("/api/zabbix/marcar", {"triggerid": "abc", "modo": "trigger", "relatorio": "x"})
+    assert s == 400 and "trigger" in d["erro"]
+
+
+def test_dashboard_da_medicao_pelo_painel(cli, srv):
+    envf = srv[1] / "env"
+    antes = envf.read_text(encoding="utf-8")
+    envf.write_text("\n".join(l for l in antes.splitlines() if not l.startswith("SERVIDOR_IP=")) + "\n", encoding="utf-8")
+    try:
+        s, b, _ = cli.pedir("/api/dashboards/tid-usinas.json")
+        assert s == 400 and "SERVIDOR_IP" in json.loads(b)["erro"]
+        envf.write_text(envf.read_text(encoding="utf-8") + "SERVIDOR_IP=10.1.2.3\n", encoding="utf-8")
+        s, b, h = cli.pedir("/api/dashboards/tid-usinas.json?titulo=Usinas")
+        assert s == 200 and "attachment" in h.get("Content-Disposition", "")
+        d = json.loads(b)
+        assert "Usinas" in d["spec"]["title"] and "http://10.1.2.3:8099/disponibilidade?relatorio=tid-usinas" in b.decode()
+    finally:
+        envf.write_text(antes, encoding="utf-8")
+    assert cli.pedir("/api/dashboards/..%2Fx.json")[0] == 404

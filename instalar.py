@@ -297,6 +297,13 @@ class Instalacao:
                 mudou = True
         if mudou and not primeira_vez:
             self.pendencias.append(f"Os dashboards mudaram: importe de novo os arquivos de {destino} no Grafana.")
+        # modelo usado pelo painel para gerar o dashboard de uma medição nova (Monitorar hosts)
+        lib = destino / "lib"
+        lib.mkdir(exist_ok=True)
+        for nome in ("comum.py", "modelo_base_TID.json"):
+            if (origem / nome).exists() and (self.forcar or not igual(origem / nome, lib / nome)):
+                shutil.copy2(origem / nome, lib / nome)
+                self.contar(f"Modelo de dashboard: {nome}")
 
     def amb_servidor(self):
         return dict(os.environ, PYTHONIOENCODING="utf-8")

@@ -155,6 +155,8 @@ def test_primeira_instalacao_completa(tmp_path, bin_falso, zabbix):
         texto = d.read_text(encoding="utf-8")
         assert "__API_URL__" not in texto and "http://10.1.2.3:8099/" in texto
         json.loads(texto)
+    for arq in ("comum.py", "modelo_base_TID.json"):          # o painel gera dashboards novos com eles
+        assert (dest / "grafana/lib" / arq).exists(), arq
     assert all("America/Sao_Paulo" in unidades[f"relatorios-engie-{n}.timer"] for n in ("parciais", "fechamento"))
 
     assert itens(raiz) == (["GA_UHSA"], 1)                    # a carga inicial rodou de verdade contra o Zabbix falso

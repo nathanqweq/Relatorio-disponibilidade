@@ -43,7 +43,9 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import api   # noqa: E402
+import dashboard_medicao  # noqa: E402
 import disp  # noqa: E402
+import zabbix_marcar  # noqa: E402
 
 WEB = BASE / "admin_web"
 ENV_FILE = BASE / "env"
@@ -1113,6 +1115,68 @@ def r_item_remover(c, oid):
         "relatorio", "item", "incidentes", "comentarios", "expurgos", "chamados", "meses_fechados")})
     return {"mensagem": f"{saida} Cópia do banco antes da remoção: {copia.name}",
             "aviso": aviso_fechados(d["meses_fechados"])}
+
+
+# ------------------------------------------------ monitorar hosts ----
+
+def zabbix_painel():
+    """Zabbix com o env relido agora (mudar o token na Configuração vale já na próxima chamada)."""
+    return disp.Zabbix(ler_env())
+
+
+def chamar_zabbix(f, *args):
+    try:
+        return f(zabbix_painel(), *args)
+    except zabbix_marcar.ErroMarcar as e:
+        raise Erro(400, str(e)) from e
+    except RuntimeError as e:                 # erro da API do Zabbix (ex.: token sem permissão de escrita)
+        raise Erro(400, f"o Zabbix recusou: {e}") from e
+    except OSError as e:                      # rede/TLS
+        raise Erro(502, f"sem conexão com o Zabbix: {e}") from e
+
+
+@rota("GET", "/zabbix/hosts")
+def r_zabbix_hosts(c):
+    return chamar_zabbix(zabbix_marcar.buscar_hosts, c.q.get("busca", ""))
+
+
+@rota("GET", r"/zabbix/hosts/(\d+)/triggers")
+def r_zabbix_triggers(c, hostid):
+    return chamar_zabbix(zabbix_marcar.triggers_do_host, hostid)
+
+
+@rota("POST", "/zabbix/marcar")
+def r_zabbix_marcar(c):
+    """aplicar=false: só o plano. aplicar=true: refaz o plano (o Zabbix pode ter mudado) e grava."""
+    tid = str(c.b.get("triggerid") or "")
+    if not tid.isdigit():
+        raise Erro(400, "trigger inválida")
+    args = (tid, c.b.get("modo"), c.b.get("relatorio"), c.b.get("item"), c.b.get("grupo"))
+    p = chamar_zabbix(zabbix_marcar.plano, *args)
+    if c.b.get("aplicar") is not True:
+        return {k: p[k] for k in ("resumo", "avisos", "host", "relatorio", "item", "modo")}
+    r = chamar_zabbix(zabbix_marcar.aplicar, p)
+    c.registrar("zabbix-marcar", triggerid=tid, modo=p["modo"], metodo=p["metodo"], host=p["host"],
+                relatorio=p["relatorio"], item=p["item"], resultado=r)
+    return {"mensagem": f"Gravado no Zabbix. O item aparece em Itens medidos depois da próxima sincronização "
+                        f"(a cada 10 minutos, ou agora em Sincronizar com o Zabbix).", "aplicado": True}
+
+
+@rota("GET", r"/dashboards/([a-z0-9][a-z0-9_-]{0,60})\.json")
+def r_dashboard(c, rel):
+    env = ler_env()
+    ip = env.get("API_HOST") or env.get("SERVIDOR_IP")
+    if not ip or ip == "0.0.0.0":
+        raise Erro(400, "defina SERVIDOR_IP na Configuração: é o endereço que o Grafana usa para chamar a API")
+    host = f"[{ip}]" if ":" in ip else ip
+    titulo = texto(c.q, "titulo", "título", 120, obrigatorio=False)
+    d = dashboard_medicao.gerar(rel, titulo, f"http://{host}:{env.get('API_PORT') or 8099}")
+    pasta = BASE / "grafana" / "gerados"
+    pasta.mkdir(parents=True, exist_ok=True)
+    arq = pasta / f"ENGIE_Disponibilidade_{rel}.json"
+    gravar_atomico(arq, json.dumps(d, ensure_ascii=False, indent=2) + "\n")
+    c.registrar("dashboard-gerar", relatorio=rel)
+    return Arquivo(arq, "application/json", arq.name)
 
 
 @rota("GET", "/fechamentos")

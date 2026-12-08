@@ -294,15 +294,18 @@ def dur(s):
 # ---------------------------------------------------- Zabbix API ----
 
 class Zabbix:
-    def __init__(self):
+    def __init__(self, env=None):
+        """env: dicionário com ZABBIX_URL/ZABBIX_TOKEN/ZABBIX_VERIFY_TLS (o painel passa o env relido);
+        sem ele, vale o ambiente do processo."""
         import requests
-        url, token = os.getenv("ZABBIX_URL"), os.getenv("ZABBIX_TOKEN")
+        env = os.environ if env is None else env
+        url, token = env.get("ZABBIX_URL"), env.get("ZABBIX_TOKEN")
         if not url or not token:
             raise SystemExit("Defina ZABBIX_URL e ZABBIX_TOKEN")
         self.url = url.rstrip("/") + ("" if url.endswith("api_jsonrpc.php") else "/api_jsonrpc.php")
         self.s = requests.Session()
         self.s.headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json-rpc"})
-        self.s.verify = os.getenv("ZABBIX_VERIFY_TLS", "1") != "0"
+        self.s.verify = env.get("ZABBIX_VERIFY_TLS", "1") != "0"
         if not self.s.verify:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
