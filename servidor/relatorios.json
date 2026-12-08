@@ -86,13 +86,13 @@
             "rotulo": "Disponibilidade Gralha Azul",
             "chave": "GA",
             "relatorio": "tid-usinas",
-            "prefixo": "GA"
+            "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE"
           },
           {
             "rotulo": "Disponibilidade Novo Estado",
             "chave": "NE",
             "relatorio": "tid-usinas",
-            "prefixo": "NE"
+            "prefixo": "NE,ABMC,ABP3"
           }
         ]
       },
@@ -100,21 +100,21 @@
         "tipo": "tabela",
         "titulo": "Gralha Azul - Disponibilidade",
         "relatorio": "tid-usinas",
-        "prefixo": "GA",
+        "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE",
         "formato": "powerplant"
       },
       {
         "tipo": "tabela",
         "titulo": "Novo Estado - Disponibilidade",
         "relatorio": "tid-usinas",
-        "prefixo": "NE",
+        "prefixo": "NE,ABMC,ABP3",
         "formato": "powerplant"
       },
       {
         "tipo": "chamados",
         "titulo": "Acionamentos no mês",
         "relatorio": "tid-usinas",
-        "prefixo": "GA,NE",
+        "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE,NE,ABMC,ABP3",
         "formato": "powerplant"
       }
     ]
@@ -246,13 +246,13 @@
             "rotulo": "Disponibilidade Gralha Azul",
             "chave": "GA",
             "relatorio": "tid-usinas",
-            "prefixo": "GA"
+            "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE"
           },
           {
             "rotulo": "Disponibilidade Novo Estado",
             "chave": "NE",
             "relatorio": "tid-usinas",
-            "prefixo": "NE"
+            "prefixo": "NE,ABMC,ABP3"
           }
         ]
       },
@@ -260,35 +260,35 @@
         "tipo": "tabela",
         "titulo": "1.1 Percentual de disponibilidade dos Links de Transmissão Gralha Azul",
         "relatorio": "tid-usinas",
-        "prefixo": "GA",
+        "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE",
         "formato": "powerplant"
       },
       {
         "tipo": "evidencias",
         "titulo": "1.1.1 Evidências disponibilidade",
         "relatorio": "tid-usinas",
-        "prefixo": "GA",
+        "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE",
         "formato": "powerplant"
       },
       {
         "tipo": "tabela",
         "titulo": "1.2 Percentual de disponibilidade dos Links de Transmissão NE",
         "relatorio": "tid-usinas",
-        "prefixo": "NE",
+        "prefixo": "NE,ABMC,ABP3",
         "formato": "powerplant"
       },
       {
         "tipo": "evidencias",
         "titulo": "1.2.1 Evidências disponibilidade",
         "relatorio": "tid-usinas",
-        "prefixo": "NE",
+        "prefixo": "NE,ABMC,ABP3",
         "formato": "powerplant"
       },
       {
         "tipo": "chamados",
         "titulo": "2. Acionamentos no mês",
         "relatorio": "tid-usinas",
-        "prefixo": "GA,NE",
+        "prefixo": "GA,CPEN,MASC,GVA6,GVA2,AISE,NE,ABMC,ABP3",
         "formato": "powerplant"
       }
     ]
