@@ -253,3 +253,34 @@ def test_datas_de_abertura_e_fechamento_do_chamado(banco):
     assert um[0]["chamado_datas"].endswith("· em aberto")
     sem = dict(qs["I2607-1"], chamado_datas=None)
     assert "Chamado aberto" not in relatorio.queda_html(sem)
+
+
+def test_localidade_da_tag():
+    import relatorio
+    assert [relatorio.localidade(i) for i in ("UHSA_MON_INTERNET_OI", "CFSF", "GASMS_CORE", "abp3_x", "TID-EBS", "", None)] == \
+           ["UHSA", "CFSF", "GASMS", "ABP3", None, None, None]
+
+
+def q_(chamado, codigo):
+    return {"chamado": chamado, "codigo": codigo, "item": codigo, "descricao": "d", "down": "a", "up": "b",
+            "minutos": 1, "acao": "x", "expurgo": None}
+
+
+def test_acionamentos_agrupados_por_localidade():
+    import relatorio
+    dados = [q_("C1", "UHCC_CORE"), q_("C2", "CFSF_CORE"), q_("C3", "UHCC_LINK"), q_("C4", "CFSF_CORE")]
+    h = relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, dados, 99.9)
+    assert h.count('class="loc"') == 2
+    assert h.index("<b>CFSF</b>") < h.index("C2") < h.index("C4") < h.index("<b>UHCC</b>") < h.index("C1") < h.index("C3")
+    assert "· 2 acionamento(s)" in h
+    sem_sigla = relatorio.secao_html({"tipo": "chamados", "titulo": "T"}, [q_("C1", "TID-EBS")], 99.9)
+    assert 'class="loc"' not in sem_sigla and "C1" in sem_sigla
+
+
+def test_evidencias_agrupadas_por_localidade():
+    import relatorio
+    item = lambda cod, v: ({"ITEM": cod, "NAME": cod, "DISPONIBILIDADE": v}, [])
+    so_usinas = relatorio.evidencias_html([item("UHCC", 99.5), item("CFSF", 98.9)], 99.9)
+    assert "loc-tit" not in so_usinas and so_usinas.index("CFSF") < so_usinas.index("UHCC")   # só reordena
+    links = relatorio.evidencias_html([item("UHSA_OI", 99.5), item("CESA_EMB", 99), item("UHSA_EBT", 98)], 99.9)
+    assert links.count("loc-tit") == 2 and links.index(">CESA<") < links.index(">UHSA<")

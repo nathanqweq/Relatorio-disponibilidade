@@ -23,6 +23,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -191,7 +192,8 @@ def chamados_mes(conn, defn, s, mes):
     for r in linhas:
         cob, _ = disp.situacao_expurgo(conn, r["id"])
         acao = disp.texto_chamado(conn, r["chamado"], r["importado"])
-        out.append({"chamado": r["chamado"], "item": api.nome_exibicao(r["nome"], s.get("formato"), defn.get("cliente", "")),
+        out.append({"chamado": r["chamado"], "codigo": r["item"],
+                    "item": api.nome_exibicao(r["nome"], s.get("formato"), defn.get("cliente", "")),
                     "grupo": r["grupo"], "descricao": r["titulo"] or r["problema"] or "",
                     "down": fmt(r["inicio"]), "up": fmt(r["fim"]),
                     "minutos": int(((r["fim"] or agora) - r["inicio"]) // 60), "acao": acao,
@@ -261,7 +263,10 @@ table.ev-t th.n, table.ev-t td.n { padding-left: 3px; padding-right: 3px; }
 table.ev-t thead { display: table-header-group; }   /* cabeçalho repetido quando a tabela muda de página */
 /* cada queda = linha de dados + linha da causa/ação logo abaixo, na largura toda */
 table.ev-t tr { break-inside: auto; }   /* resumo longo continua na página seguinte em vez de ser cortado */
-table.ev-t tr:nth-child(even) td { background: none; } table.ev-t tbody:nth-of-type(even) td { background: #f4f6f9; }
+table.ev-t tr:nth-child(even) td { background: none; } table.ev-t tbody.alt td { background: #f4f6f9; }
+table.ev-t tr.loc td { background: #e3eaf2; color: #0B2E4F; font-size: 8pt; padding: 5px 6px 3px; border-bottom: 1px solid #c9d0d8; }
+table.ev-t tr.loc { break-after: avoid; } table.ev-t tr.loc .q { font-weight: normal; color: #3d4955; }
+.loc-tit { font-size: 10.5pt; font-weight: bold; color: #0B2E4F; margin: 12px 0 0; padding: 3px 6px; background: #e3eaf2; break-after: avoid; }
 table.ev-t tr.dados { break-after: avoid; } table.ev-t tr.dados td { border-bottom: none; padding-bottom: 1px; }
 table.ev-t tr.acao td { padding: 1px 6px 5px 14px; color: #3d4955; }
 table.ev-t .ch-datas { color: #0B2E4F; font-weight: bold; font-size: 7pt; }
@@ -300,13 +305,33 @@ def queda_cols(com_item=False):
     return "<colgroup>" + "".join(f'<col style="width:{w}%">' for w in ws) + "</colgroup>"
 
 
-def queda_html(q, com_item=False):
+def localidade(item):
+    """Sigla da localidade no início da tag do item: 'UHSA_MON_INTERNET_OI' -> 'UHSA', 'CFSF' -> 'CFSF'.
+    None quando o item não começa com uma sigla (ex.: aplicações 'TID-EBS')."""
+    m = re.match(r"([A-Za-z][A-Za-z0-9]{2,5})(?:[_\s]|$)", (item or "").strip())
+    return m.group(1).upper() if m else None
+
+
+def por_localidade(itens, chave):
+    """[(sigla, [itens])] em ordem alfabética, mantendo a ordem original dentro de cada sigla.
+    Devolve None se algum item não tiver sigla: aí a seção fica sem agrupamento."""
+    grupos = {}
+    for x in itens:
+        loc = localidade(chave(x))
+        if loc is None:
+            return None
+        grupos.setdefault(loc, []).append(x)
+    return sorted(grupos.items())
+
+
+def queda_html(q, com_item=False, alt=False):
     """Uma queda: linha com Chamado, (Item), Descrição, Down, Up e Min.; logo abaixo, a causa/ação na largura toda."""
     exp = " exp" if q.get("expurgo") else ""
     cels = [f'<td class="nw">{e(q["chamado"])}</td>'] + ([f'<td>{e(q["item"])}</td>'] if com_item else []) + [
         f'<td>{e(q["descricao"])}</td>', f'<td>{e(q["down"])}</td>', f'<td>{e(q["up"])}</td>',
         f'<td class="n">{q["minutos"]}</td>']
-    return (f'<tbody><tr class="dados{exp}">{"".join(cels)}</tr>'
+    tb = '<tbody class="alt">' if alt else "<tbody>"     # fundo alternado de um chamado para o outro
+    return (f'{tb}<tr class="dados{exp}">{"".join(cels)}</tr>'
             f'<tr class="acao{exp}"><td colspan="{len(cels)}">'
             + (f'<span class="ch-datas">{e(q["chamado_datas"])}</span><br>' if q.get("chamado_datas") else "")
             + f'{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr></tbody>')
@@ -316,6 +341,17 @@ def evidencias_html(dados, meta):
     """Itens abaixo de 100% com nota e tabela das quedas (ou 'Sem indisponibilidade')."""
     if not dados:
         return '<ul class="ev"><li>Sem indisponibilidade;</li></ul>'
+    grupos = por_localidade(dados, lambda d: d[0].get("ITEM"))
+    if grupos:
+        # título da localidade só quando ela reúne mais de um item (ex.: links da mesma usina);
+        # nas usinas cada item já é a localidade, então só a ordem muda
+        titulos = any(len(ds) > 1 for _, ds in grupos)
+        return "".join((f'<div class="loc-tit">{e(loc)}</div>' if titulos else "") + evidencias_itens(ds, meta)
+                       for loc, ds in grupos)
+    return evidencias_itens(dados, meta)
+
+
+def evidencias_itens(dados, meta):
     partes = []
     for l, quedas in dados:
         com_chamado = len({q["chamado"] for q in quedas if q["chamado"] != "—"})
@@ -327,7 +363,7 @@ def evidencias_html(dados, meta):
             nota += (f" {n_exp} evento(s) desconsiderado(s) no cálculo da disponibilidade, "
                      "conforme indicado na tabela.")
         tabela = (f'<table class="t ev-t">{queda_cols()}<thead><tr><th>Chamado</th><th>Descrição</th><th>Down</th><th>Up</th>'
-                  f'<th class="n">Min.</th></tr></thead>{"".join(queda_html(q) for q in quedas)}</table>'
+                  f'<th class="n">Min.</th></tr></thead>{"".join(queda_html(q, alt=i % 2 == 1) for i, q in enumerate(quedas))}</table>'
                   if quedas else "")
         partes.append(f'<div class="evid"><div class="ev-item {classe(l["DISPONIBILIDADE"], meta)}">'
                       f'&bull; {e(l["NAME"])} – <b>{fmt_pct(l["DISPONIBILIDADE"])}</b></div>'
@@ -350,9 +386,17 @@ def secao_html(s, dados, meta):
         if not dados:
             corpo = '<p class="vazio">Nenhum chamado registrado no período.</p>'
         else:
+            grupos = por_localidade(dados, lambda q: q.get("codigo"))
+            if grupos:      # um cabeçalho por localidade (sigla da usina), com as quedas dela embaixo
+                linhas = "".join(
+                    f'<tbody><tr class="loc"><td colspan="6"><b>{e(loc)}</b> <span class="q">· {len(qs)} acionamento(s)</span>'
+                    f'</td></tr></tbody>' + "".join(queda_html(q, com_item=True, alt=i % 2 == 1) for i, q in enumerate(qs))
+                    for loc, qs in grupos)
+            else:
+                linhas = "".join(queda_html(q, com_item=True, alt=i % 2 == 1) for i, q in enumerate(dados))
             corpo = (f'<p class="lead">{len(dados)} acionamento(s) no mês</p><table class="t ev-t ch-t">{queda_cols(True)}<thead><tr>'
                      f'<th>Chamado</th><th>Item</th><th>Descrição</th><th>Down</th><th>Up</th><th class="n">Min.</th>'
-                     f'</tr></thead>{"".join(queda_html(q, com_item=True) for q in dados)}</table>')
+                     f'</tr></thead>{linhas}</table>')
         return f'<div class="secao"><h2>{e(s["titulo"])}</h2>{corpo}</div>'
     if s["tipo"] == "grupos":
         rotulos = s.get("rotulos", {})
