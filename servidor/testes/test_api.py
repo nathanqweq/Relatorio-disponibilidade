@@ -236,3 +236,20 @@ def test_tempo_fora_usa_tabela_unica():
     ls = [{"NAME": f"I{n}", "DISPONIBILIDADE": 100, "SEGUNDOS_FORA": 0} for n in range(20)]
     assert 'class="duas"' in relatorio.secao_html({"tipo": "tabela", "titulo": "T"}, ls, 99.9)
     assert 'class="duas"' not in relatorio.secao_html({"tipo": "tabela", "titulo": "T", "tempo_fora": True}, ls, 99.9)
+
+
+def test_datas_de_abertura_e_fechamento_do_chamado(banco):
+    import relatorio
+    banco.execute("UPDATE chamados SET aberto_em=?, encerrado_em=?, encerrado=1 WHERE numero='I2607-1'",
+                  (INI + H + 120, INI + 2 * H + 300))
+    banco.execute("INSERT INTO chamados (numero, aberto_em, encerrado) VALUES ('I 2607 2', ?, 0)", (INI + 5 * H,))
+    banco.commit()
+    qs = {q["chamado"]: q for q in relatorio.chamados_mes(banco, {"cliente": "ENGIE"},
+                                                          {"tipo": "chamados", "titulo": "T", "relatorio": "links"}, MES)}
+    assert qs["I2607-1"]["chamado_datas"] == "Chamado aberto em 01/07/2026 01:02 · encerrado em 01/07/2026 02:05"
+    h = relatorio.queda_html(qs["I2607-1"], com_item=True)
+    assert h.index("Chamado aberto em") < h.index("Acionada operadora")       # datas antes do texto
+    um = relatorio.chamados_mes(banco, {"cliente": "ENGIE"}, {"tipo": "chamados", "titulo": "T", "relatorio": "tid-usinas"}, MES)
+    assert um[0]["chamado_datas"].endswith("· em aberto")
+    sem = dict(qs["I2607-1"], chamado_datas=None)
+    assert "Chamado aberto" not in relatorio.queda_html(sem)

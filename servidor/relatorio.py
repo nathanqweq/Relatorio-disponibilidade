@@ -132,6 +132,15 @@ def montar(conn, defn, mes):
     return saida, valores
 
 
+def datas_chamado(r):
+    """'Chamado aberto em … · encerrado em …' com as datas do TOPdesk; None se o chamado não foi importado."""
+    if not r["importado"] or not r["aberto_em"]:
+        return None
+    f = lambda t: datetime.fromtimestamp(t, disp.TZ).strftime("%d/%m/%Y %H:%M")
+    fim = f"encerrado em {f(r['encerrado_em'])}" if r["encerrado"] and r["encerrado_em"] else "em aberto"
+    return f"Chamado aberto em {f(r['aberto_em'])} · {fim}"
+
+
 def evidencias(conn, defn, s, mes):
     """Itens abaixo de 100% no mês, cada um com as quedas, o chamado e o resumo da IA (ou a ação do analista)."""
     q = {"mes": mes, "relatorio": s["relatorio"], "cliente": defn.get("cliente", "")}
@@ -147,7 +156,7 @@ def evidencias(conn, defn, s, mes):
             continue
         quedas = []
         for r in conn.execute(
-                "SELECT i.id, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado "
+                "SELECT i.id, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado, c.aberto_em, c.encerrado, c.encerrado_em "
                 "FROM incidentes i JOIN objetos o ON o.id = i.objeto_id "
                 "LEFT JOIN chamados c ON c.numero = i.chamado "
                 "WHERE o.relatorio = ? AND o.item = ? AND i.inicio < ? AND coalesce(i.fim, ?) > ? ORDER BY i.inicio",
@@ -157,6 +166,7 @@ def evidencias(conn, defn, s, mes):
             quedas.append({"chamado": r["chamado"] or "—", "descricao": r["titulo"] or r["problema"] or "",
                            "down": fmt(r["inicio"]), "up": fmt(r["fim"]),
                            "minutos": int(((r["fim"] or agora) - r["inicio"]) // 60), "acao": acao,
+                           "chamado_datas": datas_chamado(r),
                            "expurgo": cob, "motivo_expurgo": disp.descricao_expurgo(conn, r["id"]) if cob else None})
         # entra na evidência quem ficou abaixo de 100% ou teve queda desconsiderada (para mostrar o motivo)
         if l["DISPONIBILIDADE"] < 100 or any(x["expurgo"] for x in quedas):
@@ -169,7 +179,7 @@ def chamados_mes(conn, defn, s, mes):
     m_ini, m_fim = disp.limites_mes(mes)
     agora = int(time.time())
     fmt = lambda t: datetime.fromtimestamp(t, disp.TZ).strftime("%d/%m/%Y %H:%M:%S") if t else "em aberto"
-    sql = ("SELECT i.id, o.item, o.nome, o.grupo, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado "
+    sql = ("SELECT i.id, o.item, o.nome, o.grupo, i.inicio, i.fim, i.problema, i.chamado, c.titulo, c.numero AS importado, c.aberto_em, c.encerrado, c.encerrado_em "
            "FROM incidentes i JOIN objetos o ON o.id = i.objeto_id LEFT JOIN chamados c ON c.numero = i.chamado "
            "WHERE o.relatorio = ? AND i.chamado IS NOT NULL AND i.inicio < ? AND coalesce(i.fim, ?) > ?")
     args = [s["relatorio"], m_fim, agora, m_ini]
@@ -185,6 +195,7 @@ def chamados_mes(conn, defn, s, mes):
                     "grupo": r["grupo"], "descricao": r["titulo"] or r["problema"] or "",
                     "down": fmt(r["inicio"]), "up": fmt(r["fim"]),
                     "minutos": int(((r["fim"] or agora) - r["inicio"]) // 60), "acao": acao,
+                    "chamado_datas": datas_chamado(r),
                     "expurgo": cob, "motivo_expurgo": disp.descricao_expurgo(conn, r["id"]) if cob else None})
     return out
 
@@ -253,6 +264,7 @@ table.ev-t tr { break-inside: auto; }   /* resumo longo continua na página segu
 table.ev-t tr:nth-child(even) td { background: none; } table.ev-t tbody:nth-of-type(even) td { background: #f4f6f9; }
 table.ev-t tr.dados { break-after: avoid; } table.ev-t tr.dados td { border-bottom: none; padding-bottom: 1px; }
 table.ev-t tr.acao td { padding: 1px 6px 5px 14px; color: #3d4955; }
+table.ev-t .ch-datas { color: #0B2E4F; font-weight: bold; font-size: 7pt; }
 table.ev-t tr.exp td { color: #8a94a0; } table.ev-t tr.exp td.n { text-decoration: line-through; }
 .selo { display: inline-block; background: #eef0f3; color: #3d4955; border: 1px solid #c9d0d8; border-radius: 3px;
         padding: 0 4px; font-size: 6.8pt; font-weight: bold; letter-spacing: .03em; }
@@ -295,7 +307,9 @@ def queda_html(q, com_item=False):
         f'<td>{e(q["descricao"])}</td>', f'<td>{e(q["down"])}</td>', f'<td>{e(q["up"])}</td>',
         f'<td class="n">{q["minutos"]}</td>']
     return (f'<tbody><tr class="dados{exp}">{"".join(cels)}</tr>'
-            f'<tr class="acao{exp}"><td colspan="{len(cels)}">{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr></tbody>')
+            f'<tr class="acao{exp}"><td colspan="{len(cels)}">'
+            + (f'<span class="ch-datas">{e(q["chamado_datas"])}</span><br>' if q.get("chamado_datas") else "")
+            + f'{marca_expurgo(q)[1]}{e_linhas(q["acao"])}</td></tr></tbody>')
 
 
 def evidencias_html(dados, meta):
